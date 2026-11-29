@@ -11,6 +11,7 @@ import { apiClient as api } from '@/shared/api/client'
 import { formatErrorMessage } from '@/shared/api/errorHandler'
 import type { User, UserRole } from '@/shared/types'
 import { logger } from '@/shared/lib/utils/logger'
+import { markErrorHandled } from '@/shared/lib/utils/errorToast'
 import { tokenManager, TokenRefreshError } from '@/shared/lib/utils/tokenManager'
 import { parseLoginResponse, mapBackendUser, isKnownUserRole } from '@/shared/lib/utils/authHelpers'
 import { useTimeContextStore } from '@/shared/lib/timeContext'
@@ -450,7 +451,15 @@ export const useAuthStore = defineStore('auth', () => {
     try {
       const response = await api.post('/auth/login', credentials)
       logger.debug('📦 [Auth] 登录响应:', response)
-      return await applyLoginResponse(response as Record<string, unknown>)
+      const result = await applyLoginResponse(response as Record<string, unknown>)
+      if (result.success) {
+        // 2026-11-29（用户拍板）：普通密码登录与钉钉身份严格隔离——密码登录响应不带
+        // identities，而 applyIdentityContext 的兼容语义是「缺失时沿用旧值」，会把浏览器里
+        // 残留的上一位钉钉身份（含切换器）带进本次会话（实测 zlb_admin 密码登录后
+        // 显示 2 席位切换器）。密码登录证明不了钉钉身份，成功落地后必须清空。
+        clearIdentityContext()
+      }
+      return result
     } catch (error: unknown) {
       logger.error('❌[Auth] 登录异常:', error)
       const code = Number(
@@ -495,6 +504,36 @@ export const useAuthStore = defineStore('auth', () => {
         (error as { response?: { data?: { message?: string } } }).response?.data?.message ||
         (error as { message?: string }).message ||
         '钉钉免登失败，请重新进入应用'
+      return { success: false, error: message }
+    } finally {
+      loading.value = false
+    }
+  }
+
+  /**
+   * 钉钉扫码登录：电脑浏览器扫码回调带回的授权码换取本系统登录态。
+   *
+   * 与免登只差端点（POST /auth/dingtalk/qr-login）；成功路径完全复用
+   * applyLoginResponse，token / identities / 多身份切换自动生效。
+   */
+  const dingTalkQrLogin = async (
+    authCode: string
+  ): Promise<{ success: boolean; error?: string }> => {
+    loading.value = true
+    logger.debug('🔐 [Auth] 钉钉扫码登录开始')
+
+    try {
+      const response = await api.post('/auth/dingtalk/qr-login', { authCode })
+      return await applyLoginResponse(response as Record<string, unknown>)
+    } catch (error: unknown) {
+      logger.warn('[Auth] 钉钉扫码登录失败:', error)
+      // 失败详情已由扫码组件的失败遮罩完整展示（标题+描述+刷新按钮），
+      // 标记已处理，避免响应拦截器兜底再弹一条重复的错误 toast
+      markErrorHandled(error)
+      const message =
+        (error as { response?: { data?: { message?: string } } }).response?.data?.message ||
+        (error as { message?: string }).message ||
+        '扫码登录失败，请刷新二维码重试'
       return { success: false, error: message }
     } finally {
       loading.value = false
@@ -928,6 +967,7 @@ export const useAuthStore = defineStore('auth', () => {
     // Actions
     login,
     loginWithDingTalk,
+    dingTalkQrLogin,
     switchIdentity,
     logout,
     fetchUser,

@@ -77,12 +77,28 @@
 
           <el-alert
             v-if="dingTalkBanner"
-            :title="dingTalkBanner"
             type="warning"
             :closable="false"
             show-icon
             class="dingtalk-alert"
-          />
+          >
+            <template #default>
+              <div class="dingtalk-alert-body">
+                <span>{{ dingTalkBanner }}</span>
+                <!-- 钉钉内用户没有本系统密码：免登失败时给扫码兜底入口 -->
+                <el-button
+                  v-if="qrAvailable"
+                  link
+                  type="primary"
+                  data-testid="dingtalk-banner-switch-qr"
+                  class="dingtalk-alert-switch"
+                  @click="handleDingTalkQrJump"
+                >
+                  改用扫码登录
+                </el-button>
+              </div>
+            </template>
+          </el-alert>
 
           <LoginForm
             ref="loginFormRef"
@@ -90,7 +106,20 @@
             :error-message="errorMessage"
             @submit="handleSubmit"
             @forgot-password="handleForgotPassword"
-          />
+          >
+            <!-- 钉钉扫码登录入口（整页跳钉钉授权页）：放在「记住账号 / 忘记密码？」同一行 -->
+            <template #options-append>
+              <el-button
+                v-if="qrAvailable"
+                link
+                type="primary"
+                data-testid="switch-to-qr-login"
+                @click="handleDingTalkQrJump"
+              >
+                使用钉钉扫码登录
+              </el-button>
+            </template>
+          </LoginForm>
 
           <div class="login-footer">
             <div class="footer-status">
@@ -124,7 +153,18 @@ import { ref, computed, onMounted, onUnmounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { useAuthStore } from '@/features/auth/model/store'
-import { dingTalkLoginError, isDingTalkContainer } from '@/features/auth/lib/dingtalk'
+import {
+  completeDingTalkQrLogin,
+  consumeDingTalkQrCallback,
+  dingTalkLoginError,
+  dingTalkQrAuthUrl,
+  dingTalkQrAvailable,
+  dingTalkQrError,
+  isDingTalkContainer,
+  probeDingTalkQrStatus,
+  startDingTalkQrLogin,
+  validateDingTalkQrState
+} from '@/features/auth/lib/dingtalk'
 import LoginForm from './LoginForm.vue'
 import { announcementApi } from '@/features/admin/api/announcementApi'
 import { APP_VERSION_LABEL } from '@/shared/config/app-version'
@@ -139,6 +179,66 @@ const dingTalkBanner = computed(() => {
   }
   return dingTalkLoginError.value || ''
 })
+
+// ==================== 钉钉扫码登录（2026-11-29 定稿：整页跳钉钉授权页） ====================
+// 用户拍板：不搞中间卡片/内嵌二维码——点「使用钉钉扫码登录」直接整页跳转钉钉授权页，
+// 扫码确认后钉钉回跳本页（URL 带 authCode/state），boot 消费换码完成登录。
+
+const qrAvailable = computed(() => dingTalkQrAvailable.value)
+
+/**
+ * 点「使用钉钉扫码登录」：直接整页跳转钉钉授权页（扫码确认后自动回跳本页完成登录）。
+ * 授权参数未就绪（status 探活未完成）时兜底再拉一次；仍无参数则表单报错。
+ */
+const handleDingTalkQrJump = async (): Promise<void> => {
+  await startDingTalkQrLogin()
+  if (dingTalkQrAuthUrl.value) {
+    window.location.href = dingTalkQrAuthUrl.value
+    return
+  }
+  errorMessage.value = '钉钉扫码登录暂不可用，请稍后重试或使用账号密码登录'
+  ElMessage.error(errorMessage.value)
+}
+
+/** 登录成功统一落地：表单/扫码两条路径共用（跳转按角色，与旧逻辑一致） */
+const finishLoginSuccess = (): void => {
+  loginFormRef.value?.resetErrorCount()
+  errorMessage.value = ''
+  ElMessage.success(`欢迎回来，${authStore.userDepartment}`)
+  const defaultRoute = authStore.userRole === 'strategic_dept' ? '/strategic-tasks' : '/dashboard'
+  router.push(defaultRoute)
+}
+
+/** 页面挂载：探活扫码可用性；若是从钉钉授权页回跳（URL 带 authCode/state）直接进入换码 */
+const bootDingTalkQrLogin = async (): Promise<void> => {
+  // 2026-11-29（用户扫码实测踩坑）：回跳消费必须先于 startDingTalkQrLogin——
+  // start 内部会 refresh 出新 state 并覆盖 sessionStorage，把「跳转前保存的旧 state」
+  // 冲掉，导致回跳 state 校验必然失败（用户看到的「回调校验未通过」就是它）。
+  // 顺序改为：先消费回跳（有 authCode 就直接走校验+换码，全程不碰 state 存储），
+  // 没有回跳参数（干净进入）才 start 探活并生成首个授权参数。
+  const callback = consumeDingTalkQrCallback()
+  if (callback) {
+    // 探活不碰 state：只为恢复「使用钉钉扫码登录」链接的可见性（回跳后 boot 不走 start）
+    await probeDingTalkQrStatus()
+    if (!validateDingTalkQrState(callback.state)) {
+      errorMessage.value = '扫码登录失败：回调校验未通过，请重新点击「使用钉钉扫码登录」'
+      ElMessage.error(errorMessage.value)
+      return
+    }
+    const result = await completeDingTalkQrLogin(callback.authCode)
+    if (result.success) {
+      finishLoginSuccess()
+    } else {
+      errorMessage.value = result.error || dingTalkQrError.value || '扫码登录失败，请重试'
+      ElMessage.error(errorMessage.value)
+    }
+    return
+  }
+  const available = await startDingTalkQrLogin()
+  if (!available) {
+    return
+  }
+}
 
 // Background rotation
 interface BgImage {
@@ -327,11 +427,7 @@ const handleSubmit = async (credentials: { account: string; password: string }) 
     })
 
     if (result.success) {
-      loginFormRef.value?.resetErrorCount()
-      ElMessage.success(`欢迎回来，${authStore.userDepartment}`)
-      const defaultRoute =
-        authStore.userRole === 'strategic_dept' ? '/strategic-tasks' : '/dashboard'
-      router.push(defaultRoute)
+      finishLoginSuccess()
     } else {
       const normalizedError = normalizeLoginError(result, credentials)
       if (normalizedError.shouldCountAttempt) {
@@ -383,6 +479,8 @@ onMounted(async () => {
   startBgRotation()
   updateTime()
   timeInterval = setInterval(updateTime, 1000)
+  // 钉钉扫码探活 + 授权回跳消费：不阻塞首屏（接口失败时登录页保持原样）
+  void bootDingTalkQrLogin()
 })
 
 onUnmounted(() => {
@@ -398,6 +496,18 @@ onUnmounted(() => {
 <style scoped>
 .dingtalk-alert {
   margin-bottom: 16px;
+}
+
+.dingtalk-alert-body {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-sm);
+  flex-wrap: wrap;
+}
+
+.dingtalk-alert-switch {
+  flex-shrink: 0;
 }
 
 .login-page {
@@ -458,7 +568,12 @@ onUnmounted(() => {
   display: flex;
   width: 100%;
   max-width: 1100px;
-  min-height: 600px;
+  /* 高度锁死（2026-11-29 用户拍板：弹窗太大、底下留空 → 向内容收紧）：
+     724px = 钉钉扫码态的内容自然高度（它比账号密码态高，是外框的下限）。
+     二维码不能再缩：钉钉二维码页有最小尺寸，实测 260 以下会裁切定位角。
+     两种模式共用同一外框，内容在右侧面板内垂直居中（见 .login-card），
+     密码态比扫码态矮的部分上下均分，不会在登录按钮下方堆成一整块留白。 */
+  height: 724px;
   margin: var(--spacing-xl);
   background: var(--bg-white);
   border-radius: var(--radius-lg);
@@ -654,7 +769,8 @@ onUnmounted(() => {
 /* Right login panel */
 .login-panel {
   width: 420px;
-  padding: calc(var(--spacing-2xl) * 2) var(--spacing-2xl);
+  /* 上下内边距 48 → 24（2026-11-29 配合卡片收紧：给两种登录模式的内容腾出额度） */
+  padding: 24px var(--spacing-2xl);
   display: flex;
   flex-direction: column;
   background: var(--bg-white);
@@ -664,11 +780,16 @@ onUnmounted(() => {
   flex: 1;
   display: flex;
   flex-direction: column;
+  /* 2026-11-29：两种登录模式内容高度不同（钉钉二维码有最小尺寸，缩不下去），
+     外框锁同一尺寸后，让内容整体垂直居中，高度差上下均分，
+     而不是全堆在登录按钮下方成一整块留白。 */
+  justify-content: center;
 }
 
 .login-header {
   text-align: center;
-  margin-bottom: calc(var(--spacing-2xl) + var(--spacing-lg));
+  /* 2026-11-29：40 → 28，配合卡片整体收紧 */
+  margin-bottom: 28px;
 }
 
 .login-title {
@@ -688,7 +809,9 @@ onUnmounted(() => {
 }
 
 .login-footer {
-  margin-top: auto;
+  /* 原为 margin-top: auto（把页脚推到底，高度差全变成表单下方的留白）；
+     改为固定间距，配合 .login-card 的垂直居中 */
+  margin-top: var(--spacing-xl);
   padding-top: var(--spacing-2xl);
   border-top: 1px solid var(--border-color);
 }
@@ -749,6 +872,8 @@ onUnmounted(() => {
   .login-wrapper {
     flex-direction: column;
     max-width: 480px;
+    /* 移动端上下堆叠布局，解除桌面端的高度锁死 */
+    height: auto;
     min-height: auto;
   }
 
@@ -788,6 +913,7 @@ onUnmounted(() => {
   .login-wrapper {
     margin: 0;
     border-radius: 0;
+    height: auto;
     min-height: 100vh;
   }
 

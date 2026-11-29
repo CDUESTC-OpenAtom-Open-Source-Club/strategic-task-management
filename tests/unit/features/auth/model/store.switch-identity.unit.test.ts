@@ -261,6 +261,29 @@ describe('登录响应填充 identities', () => {
     expect(authStore.currentIdentity).toBeNull()
     expect(localStorage.getItem('identityContext')).toBeNull()
   })
+
+  it('钉钉扫码会话之后改用密码登录：钉钉身份上下文清空（2026-11-29 用户实测回归）', async () => {
+    // 复现用户实测场景：同一标签页先钉钉扫码登录（写入 2 席位身份上下文），
+    // 退出后改用账号密码登录——切换器不得残留钉钉席位。
+    const authStore = await loginAsAcademicAffairs()
+    expect(authStore.hasMultipleIdentities).toBe(true)
+    expect(localStorage.getItem('identityContext')).not.toBeNull()
+
+    // 退出全部身份（logout 内部清上下文），再走账号密码登录
+    authStore.logout({ redirect: false })
+    vi.mocked(apiClient.post).mockResolvedValueOnce({
+      code: 0,
+      data: { token: mockToken('password'), user: academicAffairsUserPayload }
+    })
+    const result = await authStore.login({ account: 'zhangming', password: 'secret' })
+
+    expect(result.success).toBe(true)
+    expect(authStore.identities).toEqual([])
+    expect(authStore.dingTalkUserId).toBeNull()
+    expect(authStore.hasMultipleIdentities).toBe(false)
+    expect(authStore.currentIdentity).toBeNull()
+    expect(localStorage.getItem('identityContext')).toBeNull()
+  })
 })
 
 describe('switchIdentity - 成功', () => {

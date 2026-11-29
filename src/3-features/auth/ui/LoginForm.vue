@@ -50,9 +50,13 @@
 
     <div class="form-options">
       <el-checkbox v-model="formData.rememberMe" :disabled="loading"> 记住账号 </el-checkbox>
-      <el-button type="primary" link :disabled="loading" @click="$emit('forgot-password')">
-        忘记密码？
-      </el-button>
+      <!-- 右侧链接组：扫码登录回切入口经 options-append 插槽插入，「忘记密码？」左侧；窄屏整组换行靠右 -->
+      <div class="form-options-right">
+        <slot name="options-append" />
+        <el-button type="primary" link :disabled="loading" @click="$emit('forgot-password')">
+          忘记密码？
+        </el-button>
+      </div>
     </div>
 
     <el-form-item>
@@ -323,7 +327,16 @@ initRememberedUsername()
   display: flex;
   justify-content: space-between;
   align-items: center;
+  flex-wrap: wrap; /* 窄屏挤不下时右侧链接组允许换行 */
+  gap: var(--spacing-sm);
   margin-bottom: var(--spacing-2xl);
+}
+
+.form-options-right {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-md);
+  margin-left: auto; /* 换行后整组靠右 */
 }
 
 .form-options :deep(.el-checkbox__label) {
