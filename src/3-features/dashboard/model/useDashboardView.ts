@@ -840,18 +840,32 @@ export function useDashboardView(props: DashboardViewProps) {
     })
   })
 
+  // 学院月份指标筛选状态（2026-11-29 用户拍板拆分）：与部门下钻 STATUS 卡的
+  // selectedStatusFilter 相互独立——上面选了滞后，下面学院明细不得跟着被过滤。
+  const collegeDrillStatusFilter = ref<IndicatorStatus | null>(null)
+
   // 学院月份指标筛选后的列表
   const filteredCollegeMonthIndicators = computed(() => {
-    if (!selectedStatusFilter.value) {
+    if (!collegeDrillStatusFilter.value) {
       return collegeMonthIndicators.value
     }
     // 三档口径：选「滞后」时包含原预警状态
     return collegeMonthIndicators.value.filter(i =>
-      selectedStatusFilter.value === 'delayed'
+      collegeDrillStatusFilter.value === 'delayed'
         ? i.status === 'delayed' || i.status === 'warning'
-        : i.status === selectedStatusFilter.value
+        : i.status === collegeDrillStatusFilter.value
     )
   })
+
+  // 学院明细卡状态筛选点击（独立于部门下钻 STATUS 卡的 handleStatusFilterClick）
+  const handleCollegeStatusFilterClick = (status: IndicatorStatus) => {
+    if (collegeDrillStatusFilter.value === status) {
+      // 再次点击同一状态，取消筛选
+      collegeDrillStatusFilter.value = null
+    } else {
+      collegeDrillStatusFilter.value = status
+    }
+  }
 
   // 学院月份指标状态统计
   const collegeMonthIndicatorStats = computed(() => {
@@ -2621,6 +2635,7 @@ export function useDashboardView(props: DashboardViewProps) {
   const handleCollegeMonthChange = () => {
     showCollegeMonthIndicatorCard.value = false
     selectedMonthInCollegeDrillDown.value = null
+    collegeDrillStatusFilter.value = null
     if (isCollegeDrillDown.value) {
       isCollegeDrillDown.value = false
       drilledCollege.value = ''
@@ -2634,6 +2649,7 @@ export function useDashboardView(props: DashboardViewProps) {
   const handleBackToColleges = () => {
     showCollegeMonthIndicatorCard.value = false
     selectedMonthInCollegeDrillDown.value = null
+    collegeDrillStatusFilter.value = null
     isCollegeDrillDown.value = false
     drilledCollege.value = ''
     nextTick(() => {
@@ -3021,6 +3037,8 @@ export function useDashboardView(props: DashboardViewProps) {
     drilledDept,
     filterForm,
     filteredCollegeMonthIndicators,
+    collegeDrillStatusFilter,
+    handleCollegeStatusFilterClick,
     filteredDeptIndicators,
     filteredMonthIndicators,
     getCollegeRankingData,

@@ -566,6 +566,73 @@ describe('useDashboardView 全校简报口径（职能部门自身 + 学院）',
       orgId: 57
     })
   })
+
+  it('学院明细卡状态筛选独立（2026-11-29 串扰回归）：部门 STATUS 卡选滞后不影响学院明细', async () => {
+    // 用户实测：上面部门下钻 STATUS 卡选了「滞后」，下面学院下钻明细跟着被过滤。
+    // 根因 = 两卡共用 selectedStatusFilter；修后学院明细卡用独立的 collegeDrillStatusFilter。
+    const collegeLevelRows = [
+      {
+        indicatorId: 1,
+        indicatorName: '学院行A',
+        month: APPRAISED_MONTH,
+        selfRating: 'AHEAD',
+        appraisalLevel: 'AHEAD',
+        level: 'AHEAD'
+      },
+      {
+        indicatorId: 2,
+        indicatorName: '学院行B',
+        month: APPRAISED_MONTH,
+        selfRating: 'DELAYED',
+        appraisalLevel: 'DELAYED',
+        level: 'DELAYED'
+      }
+    ]
+    installApi((url, params) => {
+      if (url === '/dashboard/indicator-levels') {
+        return { year: params.year, orgId: params.orgId ?? null, items: collegeLevelRows }
+      }
+      return defaultResponder(url, params)
+    })
+    const orgStore = useOrgStore()
+    orgStore.departments = [
+      ...orgStore.departments,
+      { id: '57', name: '计算机学院', type: 'secondary_college' as const, sortOrder: 2 }
+    ] as typeof orgStore.departments
+
+    const view = useDashboardView({ viewingRole: 'strategic_dept' })
+    await loadInitial(view)
+
+    // 进入学院下钻（计算机学院 11 月）
+    view.isCollegeDrillDown.value = true
+    view.drilledCollege.value = '计算机学院'
+    view.selectedMonthInCollegeDrillDown.value = APPRAISED_MONTH
+    await flushPromises()
+    expect(view.collegeMonthIndicators.value).toHaveLength(2)
+
+    // 部门 STATUS 卡选「滞后」——学院明细不得跟着被过滤
+    view.selectedStatusFilter.value = 'delayed'
+    expect(view.filteredCollegeMonthIndicators.value).toHaveLength(2)
+    expect(view.filteredCollegeMonthIndicators.value.map(i => i.status)).toEqual([
+      'ahead',
+      'delayed'
+    ])
+
+    // 学院明细卡自己选「超前」——只过滤本卡，不写回部门侧筛选
+    view.handleCollegeStatusFilterClick('ahead')
+    expect(view.filteredCollegeMonthIndicators.value.map(i => i.status)).toEqual(['ahead'])
+    expect(view.selectedStatusFilter.value).toBe('delayed')
+
+    // 学院明细卡切「滞后」→ 只剩滞后行；部门侧筛选仍保持原值
+    view.handleCollegeStatusFilterClick('delayed')
+    expect(view.filteredCollegeMonthIndicators.value.map(i => i.status)).toEqual(['delayed'])
+    expect(view.selectedStatusFilter.value).toBe('delayed')
+
+    // 学院明细卡取消筛选 → 恢复全量
+    view.handleCollegeStatusFilterClick('delayed')
+    expect(view.filteredCollegeMonthIndicators.value).toHaveLength(2)
+    expect(view.collegeDrillStatusFilter.value).toBeNull()
+  })
 })
 
 describe('summaryMetrics 总览合计（学院 + 职能部门自身）', () => {

@@ -129,6 +129,8 @@ const {
   selectedMonthInCollegeDrillDown,
   selectedMonthInDrillDown,
   selectedStatusFilter,
+  collegeDrillStatusFilter,
+  handleCollegeStatusFilterClick,
   pageHasError,
   showSkeleton,
   showCollegeMonthIndicatorCard,
@@ -882,26 +884,27 @@ function openApprovalCenterFromDashboard() {
                 </div>
               </template>
               <div class="indicator-status-list">
-                <!-- 状态统计摘要 -->
+                <!-- 状态统计摘要（2026-11-29 拆分：学院明细卡的筛选独立于部门下钻 STATUS 卡，
+                     上面选了滞后不再影响这里——用户实测串扰回归） -->
                 <div v-if="collegeMonthIndicators.length > 0" class="status-summary">
                   <span
                     class="status-summary-item ahead"
-                    :class="{ active: selectedStatusFilter === 'ahead' }"
-                    @click="handleStatusFilterClick('ahead')"
+                    :class="{ active: collegeDrillStatusFilter === 'ahead' }"
+                    @click="handleCollegeStatusFilterClick('ahead')"
                   >
                     <span class="status-dot"></span>超前 {{ collegeMonthIndicatorStats.ahead }}
                   </span>
                   <span
                     class="status-summary-item normal"
-                    :class="{ active: selectedStatusFilter === 'normal' }"
-                    @click="handleStatusFilterClick('normal')"
+                    :class="{ active: collegeDrillStatusFilter === 'normal' }"
+                    @click="handleCollegeStatusFilterClick('normal')"
                   >
                     <span class="status-dot"></span>正常 {{ collegeMonthIndicatorStats.normal }}
                   </span>
                   <span
                     class="status-summary-item delayed"
-                    :class="{ active: selectedStatusFilter === 'delayed' }"
-                    @click="handleStatusFilterClick('delayed')"
+                    :class="{ active: collegeDrillStatusFilter === 'delayed' }"
+                    @click="handleCollegeStatusFilterClick('delayed')"
                   >
                     <span class="status-dot"></span>滞后
                     {{ collegeMonthIndicatorStats.warning + collegeMonthIndicatorStats.delayed }}
