@@ -1158,11 +1158,27 @@ const handleExportIndicatorList = async () => {
                     placement="top"
                   >
                     <FullTextPanel :text="row.taskContent || '未关联任务'">
-                      <span
-                        class="task-content-colored"
-                        :style="{ color: getTaskTypeColor(row.type2) }"
-                        >{{ row.taskContent || '未关联任务' }}</span
+                      <!-- 2026-11-28 用户拍板：战略任务/核心指标/子指标名称列与进度说明列同口径
+                           100 字截断——单元格内最多显示 100 字，超长截断加省略号，悬浮气泡看全文；
+                           悬浮启用阈值与截断阈值统一为 PROGRESS_REMARK_MAX_LENGTH。气泡放 bottom：
+                           上方已被任务属性 tooltip 占用（2026-10-19 双框互不干扰定案） -->
+                      <el-tooltip
+                        :content="row.taskContent || '未关联任务'"
+                        :disabled="(row.taskContent || '').length <= PROGRESS_REMARK_MAX_LENGTH"
+                        placement="bottom"
+                        popper-class="pending-remark-tooltip"
                       >
+                        <span
+                          class="task-content-colored"
+                          :style="{ color: getTaskTypeColor(row.type2) }"
+                          >{{
+                            truncateText(
+                              row.taskContent || '未关联任务',
+                              PROGRESS_REMARK_MAX_LENGTH
+                            )
+                          }}</span
+                        >
+                      </el-tooltip>
                     </FullTextPanel>
                   </el-tooltip>
                 </template>
@@ -1188,15 +1204,26 @@ const handleExportIndicatorList = async () => {
                       placement="top"
                     >
                       <FullTextPanel :text="row.name || ''">
-                        <span
-                          class="indicator-name-text"
-                          :class="
-                            row.type1 === '定性'
-                              ? 'indicator-qualitative'
-                              : 'indicator-quantitative'
-                          "
-                          >{{ row.name || '' }}</span
+                        <!-- 2026-11-28 用户拍板：核心指标/子指标名称列与进度说明列同口径 100 字截断——
+                             单元格内最多显示 100 字，超长截断加省略号，悬浮气泡看全文；
+                             悬浮启用阈值与截断阈值统一为 PROGRESS_REMARK_MAX_LENGTH。
+                             气泡放 bottom：上方已被指标类型 tooltip 占用（双框互不干扰） -->
+                        <el-tooltip
+                          :content="row.name || ''"
+                          :disabled="(row.name || '').length <= PROGRESS_REMARK_MAX_LENGTH"
+                          placement="bottom"
+                          popper-class="pending-remark-tooltip"
                         >
+                          <span
+                            class="indicator-name-text"
+                            :class="
+                              row.type1 === '定性'
+                                ? 'indicator-qualitative'
+                                : 'indicator-quantitative'
+                            "
+                            >{{ truncateText(row.name || '', PROGRESS_REMARK_MAX_LENGTH) }}</span
+                          >
+                        </el-tooltip>
                       </FullTextPanel>
                     </el-tooltip>
 

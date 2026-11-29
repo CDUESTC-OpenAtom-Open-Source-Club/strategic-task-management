@@ -1145,15 +1145,33 @@ const handleDistributionImportCommitted = async () => {
                           placement="top"
                         >
                           <FullTextPanel :text="row.child?.name || ''">
-                            <span
-                              class="child-text"
-                              :class="
-                                isQualitativeIndicator(row.child)
-                                  ? 'indicator-qualitative'
-                                  : 'indicator-quantitative'
+                            <!-- 2026-11-28 用户拍板：子指标名称列与进度说明列同口径 100 字截断——
+                                 单元格内最多显示 100 字，超长截断加省略号，悬浮气泡看全文；
+                                 悬浮启用阈值与截断阈值统一为 PROGRESS_REMARK_MAX_LENGTH。
+                                 气泡放 bottom：上方已被指标类型 tooltip 占用（双框互不干扰） -->
+                            <el-tooltip
+                              :content="row.child?.name || ''"
+                              :disabled="
+                                (row.child?.name || '').length <= PROGRESS_REMARK_MAX_LENGTH
                               "
-                              >{{ row.child?.name || '未命名' }}</span
+                              placement="bottom"
+                              popper-class="pending-remark-tooltip"
                             >
+                              <span
+                                class="child-text"
+                                :class="
+                                  isQualitativeIndicator(row.child)
+                                    ? 'indicator-qualitative'
+                                    : 'indicator-quantitative'
+                                "
+                                >{{
+                                  truncateText(
+                                    row.child?.name || '未命名',
+                                    PROGRESS_REMARK_MAX_LENGTH
+                                  )
+                                }}</span
+                              >
+                            </el-tooltip>
                           </FullTextPanel>
                         </el-tooltip>
                         <!-- 上报历史小标（每次上报更新，不走异动链，悬停看历次上报+资料） -->
@@ -1181,11 +1199,29 @@ const handleDistributionImportCommitted = async () => {
                           placement="top"
                         >
                           <FullTextPanel :text="row.child.name || ''">
-                            <span
-                              class="new-child-text"
-                              :class="{ 'placeholder-text': !row.child.name }"
-                              >{{ row.child.name || '点击输入名称' }}</span
+                            <!-- 2026-11-28 用户拍板：子指标名称列（新增行展示态）与进度说明列同口径
+                                 100 字截断——单元格内最多显示 100 字，超长截断加省略号，悬浮气泡看全文；
+                                 悬浮启用阈值与截断阈值统一为 PROGRESS_REMARK_MAX_LENGTH。
+                                 气泡放 bottom：上方已被指标类型 tooltip 占用（双框互不干扰） -->
+                            <el-tooltip
+                              :content="row.child.name || ''"
+                              :disabled="
+                                (row.child.name || '').length <= PROGRESS_REMARK_MAX_LENGTH
+                              "
+                              placement="bottom"
+                              popper-class="pending-remark-tooltip"
                             >
+                              <span
+                                class="new-child-text"
+                                :class="{ 'placeholder-text': !row.child.name }"
+                                >{{
+                                  truncateText(
+                                    row.child.name || '点击输入名称',
+                                    PROGRESS_REMARK_MAX_LENGTH
+                                  )
+                                }}</span
+                              >
+                            </el-tooltip>
                           </FullTextPanel>
                         </el-tooltip>
                       </div>
