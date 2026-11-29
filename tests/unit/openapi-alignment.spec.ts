@@ -47,7 +47,10 @@ const compatibilityWhitelist = [
   // 兜底 CI checkout 旧基线的场景）
   { method: 'get', path: '/api/v1/dashboard/indicator-levels' },
   // 2026-11-28 多身份切换（后端并行开发中，契约已钉死；openapi 基线落地前先挂白名单）
-  { method: 'post', path: '/api/v1/auth/dingtalk/switch' }
+  { method: 'post', path: '/api/v1/auth/dingtalk/switch' },
+  // 2026-11-29 钉钉扫码登录（后端 develop 已有、main 的 openapi 基线未合并；
+  // 兜底 CI checkout 旧基线的场景，与 switch 同因）
+  { method: 'post', path: '/api/v1/auth/dingtalk/qr-login' }
 ] as const
 
 function normalizePathLiteral(rawPath: string): string | null {
