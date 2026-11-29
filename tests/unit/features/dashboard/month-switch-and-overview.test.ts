@@ -454,35 +454,67 @@ describe('useDashboardView 全校简报口径（职能部门自身 + 学院）',
     })
   })
 
-  it('职能部门 / 学院视角口径不变：简报只合计学院行，不并入 appraisal-summary 的部门行', async () => {
-    const cases = [
-      { role: 'functional_dept', dept: '党委学工部' },
-      { role: 'secondary_college', dept: '计算机学院' }
-    ] as const
+  it('简报口径按视角分流（2026-11-29）：职能部门=本部门自身行，学院=本院行', async () => {
+    // 职能部门：appraisal-summary 对职能角色只回本部门行（后端分流契约），
+    // 简报与部门卡同口径（用户实测 教务处审核人1 简报 344 与部门卡打架的回归锁）。
+    setActivePinia(createPinia())
+    seedOrganizations()
+    installApi((url, params) => {
+      if (url === '/dashboard/appraisal-summary') {
+        const base = defaultResponder(url, params) as Record<string, unknown>
+        return {
+          ...(base as object),
+          departments: [
+            {
+              orgId: 44,
+              orgName: '党委学工部',
+              ahead: 0,
+              normal: 14,
+              delayed: 2,
+              total: 16,
+              reported: true,
+              monthState: 'APPROVED',
+              dispatchedCount: 68
+            }
+          ]
+        }
+      }
+      return defaultResponder(url, params)
+    })
+    const view = useDashboardView({ viewingRole: 'functional_dept', viewingDept: '党委学工部' })
+    await loadInitial(view)
 
-    for (const item of cases) {
-      setActivePinia(createPinia())
-      seedOrganizations()
-      installApi()
-      const view = useDashboardView({ viewingRole: item.role, viewingDept: item.dept })
-      await loadInitial(view)
+    expect(view.collegeSupervision.value).toMatchObject({
+      ahead: 0,
+      normal: 14,
+      delayed: 2,
+      dispatchedTotal: 68,
+      appraisedTotal: 16,
+      completionRate: 21 // 14 / 68
+    })
+    expect(view.dashboardData.value).toMatchObject({
+      totalIndicators: 68,
+      completedIndicators: 14
+    })
+    expect(view.briefMonthApproved.value).toBe(true)
 
-      // 仍为学院线 344 项 / 98%（部门行 217 项不并入）
-      expect(view.collegeSupervision.value).toMatchObject({
-        ahead: 0,
-        normal: 337,
-        delayed: 7,
-        dispatchedTotal: 344,
-        appraisedTotal: 344,
-        completionRate: 98
-      })
-      expect(view.dashboardData.value).toMatchObject({
-        completionRate: 98,
-        totalIndicators: 344,
-        completedIndicators: 337
-      })
-      expect(view.briefMonthApproved.value).toBe(true)
-    }
+    // 学院视角：appraisal-summary 只回本院行 → 简报 = 本院（口径不变）
+    setActivePinia(createPinia())
+    seedOrganizations()
+    installApi()
+    const collegeView = useDashboardView({
+      viewingRole: 'secondary_college',
+      viewingDept: '计算机学院'
+    })
+    await loadInitial(collegeView)
+    expect(collegeView.collegeSupervision.value).toMatchObject({
+      ahead: 0,
+      normal: 337,
+      delayed: 7,
+      dispatchedTotal: 344,
+      appraisedTotal: 344,
+      completionRate: 98
+    })
   })
 
   it('部门线已鉴定、学院线整月未审定：简报按审定月展开，与完成情况卡对得上', async () => {
@@ -505,7 +537,7 @@ describe('useDashboardView 全校简报口径（职能部门自身 + 学院）',
     })
   })
 
-  it('职能部门视角进入学院下钻：不发 indicator-levels（该角色查其他组织返回 403）', async () => {
+  it('职能部门视角进入学院下钻：与战略部共用 indicator-levels 行级明细（2026-11-29 后端已放开归口学院查询）', async () => {
     installApi()
     const orgStore = useOrgStore()
     orgStore.departments = [
@@ -520,9 +552,10 @@ describe('useDashboardView 全校简报口径（职能部门自身 + 学院）',
     functionalView.isCollegeDrillDown.value = true
     functionalView.drilledCollege.value = '计算机学院'
     await flushPromises()
-    expect(
-      mockedGet.mock.calls.filter(call => call[0] === '/dashboard/indicator-levels')
-    ).toHaveLength(0)
+    expect(mockedGet).toHaveBeenCalledWith('/dashboard/indicator-levels', {
+      year: YEAR,
+      orgId: 57
+    })
 
     const strategicView = useDashboardView({ viewingRole: 'strategic_dept' })
     strategicView.isCollegeDrillDown.value = true

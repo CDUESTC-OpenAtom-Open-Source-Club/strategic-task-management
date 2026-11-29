@@ -588,13 +588,10 @@ export function useDashboardView(props: DashboardViewProps) {
   const collegeDrillIndicatorLevelsLoading = ref(false)
 
   const loadCollegeDrillIndicatorLevels = async () => {
-    // 职能部门视角不发这个请求：indicator-levels 对职能角色查其他组织返回 403，
-    // 明细面板走本地「只看自己下发」的口径（见 collegeMonthIndicators）
-    if (
-      !isCollegeDrillDown.value ||
-      !drilledCollege.value ||
-      currentRole.value === 'functional_dept'
-    ) {
+    // 2026-11-29：职能部门视角与战略部视角共用此链路——后端已放开职能角色查询
+    // 「自己归口学院」的行级明细（归口判定 = 指标所在计划 functional_org_id = 本部门；
+    // 生产数据的 owner_org_id 全是战略部代发，按 owner 过滤必然查空，实测根因）。
+    if (!isCollegeDrillDown.value || !drilledCollege.value) {
       return
     }
     const collegeId = Number(
@@ -800,8 +797,10 @@ export function useDashboardView(props: DashboardViewProps) {
   // 学院下钻后的月份指标列表（2026-11-27 鉴定口径：行状态 = 行级鉴定明细的
   // COALESCE(appraisal_level, self_rating) 三档映射，与部门下钻面板同源同款；
   // 数据库预警快照降级为辅助标记 alertHint，不再决定行状态。
-  // 职能部门视角保留既有「只看自己下发」的本地口径——indicator-levels 端点对
-  // 职能角色查他组织返回 403，不发该请求）
+  // 2026-11-29：职能部门视角与战略部视角共用此明细链路（后端已放开职能角色查询
+  // 自己归口学院的行级明细）——删除原「本地按 owner 过滤」分支，生产数据的
+  // owner_org_id 全是战略部代发，按 owner 过滤必然为空（用户实测：趋势 54 项
+  // vs 明细「该月份暂无指标数据」）。
   const collegeMonthIndicators = computed(() => {
     if (
       !isCollegeDrillDown.value ||
@@ -815,25 +814,6 @@ export function useDashboardView(props: DashboardViewProps) {
     const timeContext = useTimeContextStore()
     const currentYear = timeContext.currentYear
     const realYear = timeContext.realCurrentYear
-
-    // 职能部门视角：本地过滤当年本部门下发、责任单位=被下钻学院的指标
-    if (currentRole.value === 'functional_dept') {
-      const ownerDept = currentDepartment.value
-      return strategicStore.indicators
-        .filter(i => {
-          const indicatorYear = resolveIndicatorYear(i, realYear)
-          return (
-            indicatorYear === currentYear &&
-            i.responsibleDept === drilledCollege.value &&
-            i.ownerDept === ownerDept
-          )
-        })
-        .map(i => ({
-          ...i,
-          status: getIndicatorStatus(i),
-          targetProgress: getCurrentTargetProgress(i)
-        }))
-    }
 
     const indicatorByIndicatorId = new Map<string, Indicator>()
     strategicStore.indicators.forEach(i => {
@@ -1218,12 +1198,35 @@ export function useDashboardView(props: DashboardViewProps) {
   // 全校视角原只合计 7 个学院（344 项），漏掉 21 个职能部门自身的 217 项；
   // 简报 / 完成情况卡 / 进度等级分布三处都从这里取数，不会一处变了两处没变。
   // 完成率分母仍是已下发指标总数（2026-11-17 口径：未填报的计入分母、不计入完成）。
-  const overviewAggregate = computed<DashboardOverviewAggregate>(() =>
-    mergeLevelAggregates(
+  // 2026-11-29（用户实测 教务处审核人1 简报 344 与部门卡 14 打架）：职能部门视角
+  // 简报 = 本部门自身行（appraisal-summary 对职能角色只回本部门），与部门卡同口径；
+  // 归口学院线仍由学院卡 / 学院下钻展示，不进简报。学院视角本来就只回本院行，不变。
+  const overviewAggregate = computed<DashboardOverviewAggregate>(() => {
+    if (currentRole.value === 'functional_dept') {
+      const ownDeptId = orgStore.functionalDepartments.find(
+        item => item.name === currentDepartment.value
+      )?.id
+      const own = lookupDeptStats(currentDeptStatsIndex.value, ownDeptId, currentDepartment.value)
+      // mergeLevelAggregates 负责产出总览形状（appraisedTotal / completionRate）：
+      // 学院侧传空合计，职能侧 = 本部门自身行
+      return mergeLevelAggregates(
+        aggregateCollegeLevels([]),
+        aggregateDeptOwnLevels([
+          {
+            ahead: own.ahead,
+            normal: own.normal,
+            delayed: own.delayed,
+            total: own.total,
+            dispatchedCount: own.dispatchedCount
+          }
+        ])
+      )
+    }
+    return mergeLevelAggregates(
       aggregateCollegeLevels(collegeLevels.value),
       functionalDeptOwnAggregate.value
     )
-  )
+  })
 
   // 总览统计（2026-11-17 新口径）：等级分布 / 完成率改由 college-levels 接口供数
   // （只算已提交/已审批月报 + 鉴定三档；alert_event/manualAlertSeverity 退出统计；
