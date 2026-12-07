@@ -37,19 +37,21 @@
                 passwordStrength.text
               }}</span>
               <ul class="guide-checklist">
-                <li class="guide-item" :class="{ met: hasMinLength }">
-                  <span class="guide-dot" />至少8位
+                <li class="guide-item" :class="{ met: hasValidLength }">
+                  <span class="guide-dot" />8-20 位
                 </li>
-                <li class="guide-item" :class="{ met: hasLetter }">
-                  <span class="guide-dot" />包含字母
-                </li>
-                <li class="guide-item" :class="{ met: hasNumber }">
-                  <span class="guide-dot" />包含数字
+                <li
+                  v-for="category in categoryChecks"
+                  :key="category.key"
+                  class="guide-item"
+                  :class="{ met: category.met }"
+                >
+                  <span class="guide-dot" />{{ category.label }}
                 </li>
               </ul>
             </div>
 
-            <p class="guide-note">密码修改成功后，系统会自动退出当前登录，请使用新密码重新登录。</p>
+            <p class="guide-note">{{ passwordPolicyHint }}。密码修改成功后，系统会自动退出当前登录，请使用新密码重新登录。</p>
           </div>
         </transition>
       </el-form-item>
@@ -79,6 +81,12 @@ import { ElMessage, ElMessageBox, type FormInstance } from 'element-plus'
 import { useAuthStore } from '@/features/auth/model/store'
 import { apiClient as api } from '@/shared/api/client'
 import { logger } from '@/shared/lib/utils/logger'
+import {
+  PASSWORD_POLICY_HINT,
+  checkPasswordCategories,
+  isPasswordLengthValid,
+  validatePasswordPolicy
+} from '@/shared/lib/utils/passwordPolicy'
 import type { ZXCVBNResult } from 'zxcvbn'
 
 const router = useRouter()
@@ -126,6 +134,12 @@ const validatePass = (_rule: unknown, value: string, callback: (error?: Error) =
     callback(new Error('请输入新密码'))
   } else {
     clearServerError('newPassword')
+    // SISM 批次3a 统一口径：8-20 位，四类字符至少三类（与强制改密页 / 重置密码页一致）
+    const policyResult = validatePasswordPolicy(value)
+    if (!policyResult.valid) {
+      callback(new Error(policyResult.error || passwordPolicyHint))
+      return
+    }
     if (form.confirmPassword !== '') {
       if (formRef.value) {
         formRef.value.validateField('confirmPassword')
@@ -151,16 +165,13 @@ const rules = {
     { required: true, message: '请输入原密码', trigger: 'blur' },
     { min: 6, message: '密码长度至少6个字符', trigger: 'blur' }
   ],
-  newPassword: [
-    { validator: validatePass, trigger: 'blur' },
-    { min: 8, message: '新密码长度至少8个字符', trigger: 'blur' }
-  ],
+  newPassword: [{ validator: validatePass, trigger: 'blur' }],
   confirmPassword: [{ validator: validateConfirmPass, trigger: 'blur' }]
 }
 
-const hasMinLength = computed(() => form.newPassword.length >= 8)
-const hasLetter = computed(() => /[A-Za-z]/.test(form.newPassword))
-const hasNumber = computed(() => /[0-9]/.test(form.newPassword))
+const passwordPolicyHint = PASSWORD_POLICY_HINT
+const categoryChecks = computed(() => checkPasswordCategories(form.newPassword))
+const hasValidLength = computed(() => isPasswordLengthValid(form.newPassword))
 const activeBarCount = computed(() => {
   if (passwordStrength.value.score <= 0) return 0
   if (passwordStrength.value.score === 1) return 1
@@ -218,10 +229,10 @@ const checkPasswordStrength = async (password: string) => {
     applyStrengthState(result.score)
   } catch (error) {
     logger.warn('zxcvbn load failed, falling back to local password strength rules', error)
+    // 降级打分与统一策略同口径：长度合规计 1 分 + 命中类别数（0-4）
     const score =
-      (password.length >= 8 ? 1 : 0) +
-      (/[A-Za-z]/.test(password) ? 1 : 0) +
-      (/[0-9]/.test(password) ? 1 : 0)
+      (isPasswordLengthValid(password) ? 1 : 0) +
+      checkPasswordCategories(password).filter(item => item.met).length
 
     if (currentToken !== strengthCheckToken) {
       return
@@ -258,14 +269,14 @@ type ApiLikeError = {
 const errorTextMap: Record<string, string> = {
   'Current password is incorrect': '原密码错误',
   'New password and confirm password do not match': '两次输入的密码不一致',
-  'Password must be at least 8 characters': '密码长度至少8个字符',
-  'Password must be at least 8 characters long': '密码长度至少8个字符',
+  'Password must be at least 8 characters': PASSWORD_POLICY_HINT,
+  'Password must be at least 8 characters long': PASSWORD_POLICY_HINT,
   'Password must be at least 8 characters and contain at least one letter and one number':
-    '密码至少8位，且需包含字母和数字',
+    PASSWORD_POLICY_HINT,
   'Old password is required': '请输入原密码',
   'New password is required': '请输入新密码',
   'Confirm password is required': '请再次输入新密码',
-  WEAK_PASSWORD: '密码至少8位，且需包含字母和数字'
+  WEAK_PASSWORD: PASSWORD_POLICY_HINT
 }
 
 const translateErrorMessage = (message?: string) => {
@@ -306,12 +317,10 @@ const handleSubmit = async () => {
     resetServerErrors()
     await formRef.value.validate()
 
-    if (
-      form.newPassword.length < 8 ||
-      !/[A-Za-z]/.test(form.newPassword) ||
-      !/[0-9]/.test(form.newPassword)
-    ) {
-      ElMessage.warning('密码至少8位，且需包含字母和数字')
+    // SISM 批次3a：与 el-form 校验同口径的策略兜底（8-20 位，四类字符至少三类）
+    const policyResult = validatePasswordPolicy(form.newPassword)
+    if (!policyResult.valid) {
+      ElMessage.warning(policyResult.error || passwordPolicyHint)
       return
     }
 

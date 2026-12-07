@@ -84,9 +84,15 @@
                 {{ passwordStrength.text || '待检测' }}
               </span>
               <ul class="guide-checklist">
-                <li class="guide-item" :class="{ met: hasMinLength }"><span class="guide-dot" />至少8位</li>
-                <li class="guide-item" :class="{ met: hasLetter }"><span class="guide-dot" />包含字母</li>
-                <li class="guide-item" :class="{ met: hasNumber }"><span class="guide-dot" />包含数字</li>
+                <li class="guide-item" :class="{ met: hasValidLength }"><span class="guide-dot" />8-20 位</li>
+                <li
+                  v-for="category in categoryChecks"
+                  :key="category.key"
+                  class="guide-item"
+                  :class="{ met: category.met }"
+                >
+                  <span class="guide-dot" />{{ category.label }}
+                </li>
               </ul>
             </div>
           </div>
@@ -119,6 +125,11 @@ import { computed, onBeforeUnmount, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage, type FormInstance, type FormRules } from 'element-plus'
 import { authApi } from '@/features/auth/api/auth'
+import {
+  checkPasswordCategories,
+  isPasswordLengthValid,
+  validatePasswordPolicy
+} from '@/shared/lib/utils/passwordPolicy'
 import type { ZXCVBNResult } from 'zxcvbn'
 
 const router = useRouter()
@@ -172,8 +183,19 @@ const resetRules: FormRules = {
   newPassword: [
     { required: true, message: '请输入新密码', trigger: 'blur' },
     {
-      pattern: /^(?=.*[A-Za-z])(?=.*\d).{8,20}$/,
-      message: '密码需为 8-20 位，且至少包含一个字母和一个数字',
+      // SISM 批次3a 统一口径：8-20 位，四类字符至少三类（与强制改密页 / 个人设置改密一致）
+      validator: (_rule, value, callback) => {
+        if (!value) {
+          callback(new Error('请输入新密码'))
+          return
+        }
+        const policyResult = validatePasswordPolicy(value)
+        if (!policyResult.valid) {
+          callback(new Error(policyResult.error || '密码不满足复杂度要求'))
+          return
+        }
+        callback()
+      },
       trigger: 'blur'
     }
   ],
@@ -192,9 +214,8 @@ const resetRules: FormRules = {
   ]
 }
 
-const hasMinLength = computed(() => resetForm.newPassword.length >= 8)
-const hasLetter = computed(() => /[A-Za-z]/.test(resetForm.newPassword))
-const hasNumber = computed(() => /[0-9]/.test(resetForm.newPassword))
+const hasValidLength = computed(() => isPasswordLengthValid(resetForm.newPassword))
+const categoryChecks = computed(() => checkPasswordCategories(resetForm.newPassword))
 const activeBarCount = computed(() => {
   if (passwordStrength.value.score <= 0) return 0
   if (passwordStrength.value.score === 1) return 1
@@ -255,8 +276,10 @@ const checkPasswordStrength = async (password: string) => {
     if (currentToken !== strengthCheckToken) return
     applyStrengthState(result.score)
   } catch {
+    // zxcvbn 加载失败时按「长度合规 + 命中类别数」降级打分（与统一策略同口径）
     const score =
-      (password.length >= 8 ? 1 : 0) + (/[A-Za-z]/.test(password) ? 1 : 0) + (/[0-9]/.test(password) ? 1 : 0)
+      (isPasswordLengthValid(password) ? 1 : 0) +
+      checkPasswordCategories(password).filter(item => item.met).length
     if (currentToken !== strengthCheckToken) return
     applyStrengthState(score)
   }

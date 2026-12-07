@@ -29,6 +29,18 @@ export interface PasswordResetConfirmRequest {
 }
 
 /**
+ * 强制改密请求（SISM 批次3a：身份鉴别与会话加固）
+ * POST /api/v1/auth/force-change-password
+ */
+export interface ForceChangePasswordRequest {
+  /** 登录响应下发的改密专用令牌（scope=password-change）：body 传递（后端 DTO 契约） */
+  changePasswordToken: string
+  oldPassword: string
+  newPassword: string
+  confirmPassword: string
+}
+
+/**
  * Authentication API endpoints
  */
 export const authApi = {
@@ -139,6 +151,22 @@ export const authApi = {
       code,
       newPassword
     } satisfies PasswordResetConfirmRequest)
+  },
+
+  /**
+   * 强制改密（SISM 批次3a：首次登录 / 密码被重置后的强制改密）
+   * POST /api/v1/auth/force-change-password
+   *
+   * 改密专用令牌走 body（后端 DTO 契约 ForceChangePasswordRequest.changePasswordToken）。
+   * 不放 Authorization 头：该令牌 scope=password-change，业务 JWT 过滤器会拒绝该 scope，
+   * 头传了也过不了网关语义；端点在公开白名单内，服务端用 body 令牌自行强校验
+   * （scope/签名/黑名单/版本）。成功响应与登录响应同构：正常 token + 用户信息。
+   */
+  async forceChangePassword(payload: ForceChangePasswordRequest): Promise<Record<string, unknown>> {
+    const instance = api.getAxiosInstance()
+    const response = await instance.post('/auth/force-change-password', payload)
+    // 响应拦截器已剥掉 axios 外壳并归一化为 { success, code, data, message }
+    return response as unknown as Record<string, unknown>
   }
 }
 

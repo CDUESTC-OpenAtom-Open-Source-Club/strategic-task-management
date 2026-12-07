@@ -354,6 +354,7 @@ interface LoginResultLike {
   shouldCountAttempt?: boolean
   isLocked?: boolean
   code?: number
+  forcePasswordChange?: boolean
 }
 
 function normalizeLoginError(
@@ -425,6 +426,15 @@ const handleSubmit = async (credentials: { account: string; password: string }) 
       account: credentials.account,
       password: credentials.password
     })
+
+    // SISM 批次3a：后端要求强制改密——不进入系统主界面，携带一次性
+    // changePasswordToken（已存 authStore 内存态）跳强制改密页；改密成功后
+    // 由改密页复用登录落地逻辑进系统。此分支不算登录失败，不计数、不弹错误。
+    if (result.forcePasswordChange) {
+      errorMessage.value = ''
+      void router.push('/force-change-password')
+      return
+    }
 
     if (result.success) {
       finishLoginSuccess()
