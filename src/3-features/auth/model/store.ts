@@ -70,6 +70,34 @@ export interface SwitchIdentityResult {
 /** 切换接口返回的响应不是登录态结构（没有 token / 用户），不落地 */
 export const SWITCH_ERROR_BAD_RESPONSE = '切换身份失败：服务器响应格式错误，请稍后重试'
 
+/**
+ * SISM 批次3a（身份鉴别加固）：从登录响应中提取「强制改密」标记。
+ *
+ * 后端在账号存在「首次登录 / 密码被重置」等场景时，登录响应会附带可选字段
+ * `forcePasswordChange: true` 与一次性改密凭证 `changePasswordToken`（旧 openapi
+ * 无这两个字段，缺失时本函数返回 null，登录流程完全保持原样）。
+ * 字段可能在响应根层或 data 层，两处都探测。
+ */
+const extractForcePasswordChangeFields = (
+  response: Record<string, unknown>
+): { changePasswordToken: string | null } | null => {
+  const candidates: Array<Record<string, unknown>> = [response]
+  const nested = response['data']
+  if (nested && typeof nested === 'object' && !Array.isArray(nested)) {
+    candidates.push(nested as Record<string, unknown>)
+  }
+  for (const candidate of candidates) {
+    if (candidate['forcePasswordChange'] !== true) {
+      continue
+    }
+    const token = candidate['changePasswordToken']
+    return {
+      changePasswordToken: typeof token === 'string' && token.trim() ? token : null
+    }
+  }
+  return null
+}
+
 interface IdentitySnapshot {
   token: string | null
   user: User | null
@@ -110,6 +138,10 @@ export const useAuthStore = defineStore('auth', () => {
   // ============ State ============
   const user = ref<User | null>(null)
   const token = ref<string | null>(tokenManager.getAccessToken())
+  // SISM 批次3a：强制改密一次性凭证（登录响应 forcePasswordChange=true 时下发）。
+  // 只存内存 ref——不进 tokenManager、不写 localStorage / sessionStorage：
+  // 它不是访问令牌，不能被请求拦截器当作 Authorization 注入，也不能被路由守卫视为已登录。
+  const changePasswordToken = ref<string | null>(null)
   const loading = ref(false)
   const sessionRestoring = ref(false)
   const authInitialized = ref(false)
@@ -444,13 +476,40 @@ export const useAuthStore = defineStore('auth', () => {
     return { success: true }
   }
 
-  const login = async (credentials: { account: string; password: string }) => {
+  /** 账号密码登录结果（SISM 批次3a：新增 forcePasswordChange 强制改密分支） */
+  interface LoginResult {
+    success: boolean
+    error?: string
+    /** 密码错误时计入登录失败次数（锁定策略） */
+    shouldCountAttempt?: boolean
+    /** 账号被临时锁定 */
+    isLocked?: boolean
+    /** 后端要求强制改密：已持有一次性 changePasswordToken，需跳转强制改密页 */
+    forcePasswordChange?: boolean
+  }
+
+  const login = async (credentials: { account: string; password: string }): Promise<LoginResult> => {
     loading.value = true
     logger.debug('🔐 [Auth] 开始登录', credentials.account)
 
     try {
+      // 上一次流程遗留的强制改密凭证作废（一次性凭证不跨登录复用）
+      changePasswordToken.value = null
       const response = await api.post('/auth/login', credentials)
       logger.debug('📦 [Auth] 登录响应:', response)
+
+      // SISM 批次3a：后端要求强制改密时**不落地登录态**——响应里的
+      // changePasswordToken 是一次性改密凭证而非访问令牌，存入内存 ref 后由
+      // 登录页跳转强制改密页；改密成功后再按正常登录响应落地（见
+      // applyForceChangePasswordSuccess）。旧 openapi 无该字段时此分支不触发。
+      const forceChangeFields = extractForcePasswordChangeFields(
+        response as Record<string, unknown>
+      )
+      if (forceChangeFields) {
+        changePasswordToken.value = forceChangeFields.changePasswordToken
+        return { success: false, forcePasswordChange: true }
+      }
+
       const result = await applyLoginResponse(response as Record<string, unknown>)
       if (result.success) {
         // 2026-11-29（用户拍板）：普通密码登录与钉钉身份严格隔离——密码登录响应不带
@@ -484,6 +543,25 @@ export const useAuthStore = defineStore('auth', () => {
       loading.value = false
       logger.debug('🏁 [Auth] 登录流程结束')
     }
+  }
+
+  /**
+   * 强制改密成功后的登录态落地（SISM 批次3a）。
+   *
+   * POST /auth/force-change-password 成功响应与登录响应同构（正常 token + 用户信息），
+   * 完全复用 applyLoginResponse 的落地逻辑。一次性改密凭证先行作废——无论落地成败
+   * 都不复用（凭证被后端消费，二次使用必然 401）。密码登录证明不了钉钉身份，
+   * 成功后与 login() 同口径清空身份列表。
+   */
+  const applyForceChangePasswordSuccess = async (
+    response: Record<string, unknown>
+  ): Promise<{ success: boolean; error?: string }> => {
+    changePasswordToken.value = null
+    const result = await applyLoginResponse(response)
+    if (result.success) {
+      clearIdentityContext()
+    }
+    return result
   }
 
   /**
@@ -736,6 +814,7 @@ export const useAuthStore = defineStore('auth', () => {
     const shouldRedirect = options.redirect !== false
     user.value = null
     token.value = null
+    changePasswordToken.value = null
     tokenManager.clearAccessToken()
     persistUser(null)
     clearLegacyAccessTokenStorage()
@@ -942,6 +1021,7 @@ export const useAuthStore = defineStore('auth', () => {
     // State
     user,
     token,
+    changePasswordToken,
     loading,
     sessionRestoring,
     authInitialized,
@@ -968,6 +1048,7 @@ export const useAuthStore = defineStore('auth', () => {
     login,
     loginWithDingTalk,
     dingTalkQrLogin,
+    applyForceChangePasswordSuccess,
     switchIdentity,
     logout,
     fetchUser,
