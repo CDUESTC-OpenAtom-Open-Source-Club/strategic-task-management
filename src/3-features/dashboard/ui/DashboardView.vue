@@ -1016,18 +1016,18 @@ function openApprovalCenterFromDashboard() {
                 <div class="header-left">
                   <div style="display: flex; align-items: center; gap: 4px">
                     <span class="card-title">
-                      分院排名
+                      分院指标完成度排名
                       <span class="title-tag-italic">RANKING</span>
                     </span>
                     <el-tooltip
-                      content="展示各二级学院的指标完成分数排名，分数 = 完成率 =（超前 + 正常）/ 总计 × 100，等级只看上级鉴定"
+                      content="展示各二级学院的指标完成度排名，完成度 = 完成率 =（超前 + 正常）/ 总计 × 100，等级只看上级鉴定"
                       placement="top"
                       effect="light"
                     >
                       <el-icon class="help-icon"><QuestionFilled /></el-icon>
                     </el-tooltip>
                   </div>
-                  <span class="card-subtitle">{{ collegeRankingMonth }}月 · 按分数排名</span>
+                  <span class="card-subtitle">{{ collegeRankingMonth }}月 · 按完成度排名</span>
                 </div>
                 <div class="header-right">
                   <div class="filter-group">

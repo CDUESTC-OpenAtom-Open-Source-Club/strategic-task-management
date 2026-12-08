@@ -2712,10 +2712,10 @@ export function useDashboardView(props: DashboardViewProps) {
                 : `未填报（灰条督办）<br/>已下发 ${dataItem.total || 0} 项，本月未提交月报`
             return `<strong>${fullName}</strong><br/>
                 <span style="color: #909399; font-weight: bold;">${reasonText}</span><br/>
-                <span style="color: #909399; font-size: 11px;">完成率按 0 分计，请督办</span>`
+                <span style="color: #909399; font-size: 11px;">完成度按 0% 计，请督办</span>`
           }
           return `<strong>${fullName}</strong><br/>
-                分数: ${item.value}<br/>
+                完成度: ${item.value}%<br/>
                 完成: ${dataItem?.completed || 0}/${dataItem?.total || 0} 项<br/>
                 <div style="margin-top: 6px; padding-top: 6px; border-top: 1px dashed #e4e7ed;">
                   <span style="color: #67c23a; margin-right: 8px;">超前 ${dataItem?.ahead || 0}</span>
@@ -2758,7 +2758,7 @@ export function useDashboardView(props: DashboardViewProps) {
       },
       series: [
         {
-          name: '分数',
+          name: '完成度',
           type: 'bar',
           barWidth: 20,
           barGap: '30%',
@@ -2790,7 +2790,7 @@ export function useDashboardView(props: DashboardViewProps) {
               const dataItem = data[params.dataIndex]
               return dataItem && isGrayMonth(dataItem.monthState)
                 ? monthStateGrayLabel(dataItem.monthState)
-                : `${params.value}`
+                : `${params.value}%`
             },
             fontSize: 12,
             color: '#606266'
