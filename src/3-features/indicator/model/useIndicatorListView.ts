@@ -1700,15 +1700,9 @@ export function useIndicatorListView(props: IndicatorListViewProps) {
       return Number(explicitYear)
     }
 
-    const cycleId = Number(plan?.cycleId)
-    if (cycleId === 4 || cycleId === 90) {
-      return 2026
-    }
-    if (cycleId === 7) {
-      return 2025
-    }
-
-    return null
+    // 2026-12-08 需求7：通用兜底替代原硬编码（4/90→2026、7→2025），
+    // cycles/list 映射优先，接口未覆盖时再走历史硬编码 / 4 位年份形态。
+    return timeContext.resolveCycleYearWithFallback(plan?.cycleId)
   }
 
   // 获取当前用户对应的 Plan（包含指标数据）

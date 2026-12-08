@@ -118,6 +118,19 @@ export function useDashboardView(props: DashboardViewProps) {
   // 指标状态类型
   type IndicatorStatus = 'normal' | 'ahead' | 'warning' | 'delayed'
 
+  /**
+   * 2026-12-08 需求2：行级明细附加载体（来自 dashboard/indicator-levels 接口）。
+   * 指标主表 Indicator 无这些字段，故在「下钻月份/学院」行对象上按可选字段透传，
+   * 悬浮卡与详情弹窗共用同一口径。
+   */
+  type IndicatorDetailFields = {
+    description?: string | null
+    attachments?: Array<{ name: string; url: string }> | null
+    functionalOrgName?: string | null
+    selfRating?: string | null
+    appraisalLevel?: string | null
+  }
+
   // 月份筛选和下钻状态（用于堆叠柱状图）
   // 默认展示「当前月」（1-based，年份由 timeContext 承载）：系统启用初期上月往往没有数据，
   // 默认当月保证首屏就有数据（2026-11-24：原「默认上月」在启用首月导致打开看板全空）
@@ -330,7 +343,13 @@ export function useDashboardView(props: DashboardViewProps) {
       .map(i => ({
         ...i,
         status: getIndicatorStatus(i),
-        targetProgress: getCurrentTargetProgress(i)
+        targetProgress: getCurrentTargetProgress(i),
+        // 2026-12-08 需求2：部门卡不挂行级鉴定明细，统一补空载体保证悬浮卡模板口径一致
+        description: null,
+        attachments: [] as Array<{ name: string; url: string }>,
+        functionalOrgName: null,
+        selfRating: null,
+        appraisalLevel: null
       }))
   })
 
@@ -548,6 +567,23 @@ export function useDashboardView(props: DashboardViewProps) {
     return 'normal'
   }
 
+  /**
+   * 2026-12-08 需求2：自评 / 鉴定等级（AHEAD/NORMAL/DELAYED）转中文展示。
+   * 空值统一显示「未填报」，不把空等级冒充「正常」。
+   */
+  const ratingLevelText = (level: string | null | undefined): string => {
+    if (level === 'AHEAD') {
+      return '超前'
+    }
+    if (level === 'NORMAL') {
+      return '正常'
+    }
+    if (level === 'DELAYED') {
+      return '滞后'
+    }
+    return '未填报'
+  }
+
   const loadDrillIndicatorLevels = async () => {
     if (!isDrillDown.value || !drilledDept.value) {
       return
@@ -732,6 +768,13 @@ export function useDashboardView(props: DashboardViewProps) {
         name: matched?.name ?? item.indicatorName ?? `指标 #${indicatorId}`,
         status: levelToIndicatorStatus(item.level),
         targetProgress: null,
+        // 2026-12-08 需求2/6：行级明细的填报内容与归口部门来自 indicator-levels 接口，
+        // 而非指标主表——逐字段透传，悬浮卡/详情弹窗/来源部门标签共用。
+        description: item.description ?? null,
+        attachments: item.attachments ?? [],
+        functionalOrgName: item.functionalOrgName ?? null,
+        selfRating: item.selfRating ?? null,
+        appraisalLevel: item.appraisalLevel ?? null,
         // 辅助标记：数据库仍有未关闭预警时在状态 tag 旁提示（不改变鉴定口径）
         alertHint: getDatabaseAlertStatus(matched ?? { indicatorId })
       }
@@ -834,6 +877,12 @@ export function useDashboardView(props: DashboardViewProps) {
         name: matched?.name ?? item.indicatorName ?? `指标 #${indicatorId}`,
         status: levelToIndicatorStatus(item.level),
         targetProgress: null,
+        // 2026-12-08 需求2/6：填报内容/附件/归口部门/自评鉴定等级来自行级明细接口
+        description: item.description ?? null,
+        attachments: item.attachments ?? [],
+        functionalOrgName: item.functionalOrgName ?? null,
+        selfRating: item.selfRating ?? null,
+        appraisalLevel: item.appraisalLevel ?? null,
         // 辅助标记：数据库仍有未关闭预警时在状态 tag 旁提示（不改变鉴定口径）
         alertHint: getDatabaseAlertStatus(matched ?? { indicatorId })
       }
@@ -1644,7 +1693,7 @@ export function useDashboardView(props: DashboardViewProps) {
 
   // A5 点行下钻：选中部门视图中的指标行，弹出完整详情卡（复用 popover 数据，不新增接口）
   const selectedIndicatorDetail = ref<{
-    dashboard: (typeof filteredDeptIndicators.value)[number]
+    dashboard: (typeof filteredDeptIndicators.value)[number] & IndicatorDetailFields
   } | null>(null)
 
   const handleIndicatorRowClick = (indicator: {
@@ -1773,9 +1822,10 @@ export function useDashboardView(props: DashboardViewProps) {
   // 旧判定 progress<50 已死：等级制填报后 indicator.progress 恒 0，所有指标都会被误判滞后。
   // 现由后端 /dashboard/delayed-indicators 供数（只算已提交/已审批月报、
   // appraisal_level 优先 self_rating 兜底、按指标 ID 去重），催办链路复用原接口。
+  // 2026-12-08（需求5）：放开前端 TOP5 硬截断——后端本就返回全量，列表/催办状态
+  // 批量查询/watch 三处联动一起去掉 slice，显示不全由表格 max-height 滚动解决。
   const delayedTasksLoading = ref(false)
   const delayedTaskItems = ref<DashboardDelayedIndicatorItem[]>([])
-  const DELAYED_TASKS_LIMIT = 5
 
   const loadDelayedTasks = async () => {
     const isCurrentScope = captureMonthScope()
@@ -1811,7 +1861,6 @@ export function useDashboardView(props: DashboardViewProps) {
 
   const loadReminderStatuses = async () => {
     const indicatorIds = delayedTaskItems.value
-      .slice(0, DELAYED_TASKS_LIMIT)
       .map(item => Number(item.indicatorId))
       .filter(Number.isFinite)
     if (indicatorIds.length === 0) {
@@ -1830,20 +1879,16 @@ export function useDashboardView(props: DashboardViewProps) {
   }
 
   watch(
-    () =>
-      delayedTaskItems.value
-        .slice(0, DELAYED_TASKS_LIMIT)
-        .map(item => item.indicatorId)
-        .join(','),
+    () => delayedTaskItems.value.map(item => item.indicatorId).join(','),
     () => {
       void loadReminderStatuses()
     },
     { immediate: true }
   )
 
-  // 滞后任务列表（TOP N，催办所需字段与旧结构对齐）
+  // 滞后任务列表（全量，2026-12-08 需求5 放开 TOP5 截断；催办所需字段与旧结构对齐）
   const delayedTasks = computed(() => {
-    return delayedTaskItems.value.slice(0, DELAYED_TASKS_LIMIT).map(item => {
+    return delayedTaskItems.value.map(item => {
       const status = reminderStatuses.value[item.indicatorId]
       const reminded = Boolean(status?.lastRemindedAt) && !(status?.canRemind ?? true)
 
@@ -1896,6 +1941,90 @@ export function useDashboardView(props: DashboardViewProps) {
         ...remindingMap.value,
         [task.id]: false
       }
+    }
+  }
+
+  /**
+   * 一键全部催办（2026-12-08 需求5，替代原「VIEW ALL ISSUES」死按钮）。
+   *
+   * <p>对滞后清单**顺序循环**调用单条催办接口 sendReminder(indicatorId)（复用既有
+   * POST /indicators/{id}/reminders，无批量接口），逐条推进度反馈（按钮文案
+   * 「催办中 3/12」）。循环期间按钮 loading + 禁用防双击。</p>
+   *
+   * <p>跳过口径：reminded=true（已催办）/ canRemind=false（无权限或冷却）/
+   * reminding=true（在途）的行不发起请求。结果聚合：HTTP 409（24h 冷却）与
+   * 403（无权限）按「跳过」计，其余异常按「失败」计——两者都只进最终汇总提示
+   * （成功 N 条、跳过 M 条、失败 K 条），不逐条弹窗打断。全部发完后重拉催办状态
+   * + 刷新消息中心，行内按钮随即变「已催办」。</p>
+   */
+  const urgeAllLoading = ref(false)
+  /** 循环进度文案（按钮 label 用，如「催办中 3/12」） */
+  const urgeAllProgress = ref('')
+
+  const handleUrgeAll = async () => {
+    if (urgeAllLoading.value) {
+      return
+    }
+    const targets = delayedTasks.value
+    if (targets.length === 0) {
+      ElMessage.info('当前没有滞后任务，无需催办')
+      return
+    }
+
+    const pending = targets.filter(task => !task.reminded && task.canRemind && !task.reminding)
+    const preSkipped = targets.length - pending.length
+    if (pending.length === 0) {
+      ElMessage.info('所有滞后任务均已催办或在冷却中，无需重复催办')
+      return
+    }
+
+    urgeAllLoading.value = true
+    let successCount = 0
+    let skippedCount = preSkipped
+    let failedCount = 0
+    const skipNotes: string[] = []
+    const failureNotes: string[] = []
+
+    try {
+      for (let index = 0; index < pending.length; index++) {
+        const task = pending[index]
+        urgeAllProgress.value = `催办中 ${index + 1}/${pending.length}`
+        remindingMap.value = { ...remindingMap.value, [task.id]: true }
+        try {
+          await dashboardApi.sendReminder(task.id)
+          successCount += 1
+        } catch (error: any) {
+          const status = Number(error?.response?.status)
+          const note = error?.response?.data?.message || error?.message || ''
+          if (status === 409 || status === 403) {
+            // 409=24h 冷却期内、403=无催办权限：业务性跳过，不按失败计
+            skippedCount += 1
+            if (note) {
+              skipNotes.push(note)
+            }
+          } else {
+            failedCount += 1
+            failureNotes.push(note || `向 ${task.dept} 发送催办通知失败`)
+          }
+        } finally {
+          remindingMap.value = { ...remindingMap.value, [task.id]: false }
+        }
+      }
+
+      // 完成后重拉催办状态 + 刷新消息中心，行内按钮随即变「已催办」
+      await Promise.all([loadReminderStatuses(), messageStore.refreshMessageCenter()])
+
+      const summary = `催办完成：成功 ${successCount} 条、跳过 ${skippedCount} 条、失败 ${failedCount} 条`
+      if (failedCount > 0) {
+        ElMessage.error(failureNotes.length > 0 ? `${summary}（${failureNotes[0]}）` : summary)
+      } else if (skippedCount > preSkipped && skipNotes.length > 0) {
+        ElMessage.warning(`${summary}（${skipNotes[0]}）`)
+      } else {
+        ElMessage.success(summary)
+      }
+    } finally {
+      urgeAllLoading.value = false
+      urgeAllProgress.value = ''
     }
   }
 
@@ -2712,10 +2841,10 @@ export function useDashboardView(props: DashboardViewProps) {
                 : `未填报（灰条督办）<br/>已下发 ${dataItem.total || 0} 项，本月未提交月报`
             return `<strong>${fullName}</strong><br/>
                 <span style="color: #909399; font-weight: bold;">${reasonText}</span><br/>
-                <span style="color: #909399; font-size: 11px;">完成率按 0 分计，请督办</span>`
+                <span style="color: #909399; font-size: 11px;">完成度按 0% 计，请督办</span>`
           }
           return `<strong>${fullName}</strong><br/>
-                分数: ${item.value}<br/>
+                完成度: ${item.value}%<br/>
                 完成: ${dataItem?.completed || 0}/${dataItem?.total || 0} 项<br/>
                 <div style="margin-top: 6px; padding-top: 6px; border-top: 1px dashed #e4e7ed;">
                   <span style="color: #67c23a; margin-right: 8px;">超前 ${dataItem?.ahead || 0}</span>
@@ -2758,7 +2887,7 @@ export function useDashboardView(props: DashboardViewProps) {
       },
       series: [
         {
-          name: '分数',
+          name: '完成度',
           type: 'bar',
           barWidth: 20,
           barGap: '30%',
@@ -2790,7 +2919,7 @@ export function useDashboardView(props: DashboardViewProps) {
               const dataItem = data[params.dataIndex]
               return dataItem && isGrayMonth(dataItem.monthState)
                 ? monthStateGrayLabel(dataItem.monthState)
-                : `${params.value}`
+                : `${params.value}%`
             },
             fontSize: 12,
             color: '#606266'
@@ -3053,6 +3182,7 @@ export function useDashboardView(props: DashboardViewProps) {
     handleSummaryDrillClick,
     handleBackToColleges,
     handleBackToDepts,
+    ratingLevelText,
     handleBreadcrumbNavigate,
     handleCloseCollegeMonthIndicatorCard,
     handleCloseIndicatorCard,
@@ -3071,6 +3201,9 @@ export function useDashboardView(props: DashboardViewProps) {
     handleSourceClick,
     handleStatusFilterClick,
     handleUrge,
+    handleUrgeAll,
+    urgeAllLoading,
+    urgeAllProgress,
     helpTexts,
     initBenchmarkChart,
     initCollegeChart,
