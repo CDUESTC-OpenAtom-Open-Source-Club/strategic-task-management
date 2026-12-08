@@ -13,6 +13,7 @@ import { buildQueryKey, fetchWithCache } from '@/shared/lib/utils/cache'
 import { createPersistentReferencePolicy } from '@/shared/lib/utils/cache-config'
 import { getCachedUserContext } from '@/shared/lib/utils/cacheContext'
 import { localStorage as storage } from '@/shared/lib/storage'
+import { useAuthStore } from '@/features/auth/model/store'
 import type { AssessmentCycle as AssessmentCycleVO } from '@/shared/types/backend-aligned'
 
 /**
@@ -36,6 +37,45 @@ function isValidSelectableYear(value: unknown): value is number {
     Number.isInteger(value) &&
     value >= MIN_VALID_YEAR &&
     value <= MAX_VALID_YEAR
+  )
+}
+
+/**
+ * 2026-12-08 需求7：历史硬编码 cycleId→年份兜底。
+ * 新周期一律走 cycles/list 的 API 映射，这里只兜底接口尚未返回/未覆盖的历史 ID。
+ */
+const LEGACY_CYCLE_YEAR: Readonly<Record<number, number>> = { 4: 2026, 90: 2026, 7: 2025 }
+
+/**
+ * 2026-12-08 需求7：年份选择器的角色过滤（纯函数，实现与单测共用）。
+ * 战略部保留全量（含未来年，用于下一年度规划）；其余角色去掉未来年。
+ */
+export function filterSelectableYears(
+  years: readonly number[],
+  isStrategicDept: boolean,
+  currentYear: number
+): number[] {
+  return isStrategicDept ? [...years] : years.filter(year => year <= currentYear)
+}
+
+/**
+ * 2026-12-08 需求7：通用 cycleId→年份解析。
+ *
+ * <p>优先级：cycles/list 映射 → 历史硬编码兜底 → cycleId 本身就是 4 位年份（2000-2100）。
+ * 替代各业务 composable 里散落的 if (cycleId === 4 || ...) 硬编码判断。</p>
+ */
+export function resolveCycleIdYear(
+  cycleId: unknown,
+  cycleYearMap: ReadonlyMap<number, number>
+): number | null {
+  const numeric = Number(cycleId)
+  if (!Number.isFinite(numeric) || numeric <= 0) {
+    return null
+  }
+  return (
+    cycleYearMap.get(numeric) ??
+    LEGACY_CYCLE_YEAR[numeric] ??
+    (isValidSelectableYear(numeric) ? numeric : null)
   )
 }
 
@@ -111,13 +151,22 @@ export const useTimeContextStore = defineStore('timeContext', () => {
   })
 
   /**
+   * 2026-12-08 需求7：战略部身份用于年份门禁。
+   * - 未来年（> 真实当前年）只对战略部开放：战略部要做下一年规划，其余角色不开放；
+   * - 非战略部即使通过持久化/URL 落到未来年，也按只读处理。
+   */
+  const authStore = useAuthStore()
+  const isStrategicDept = computed(() => authStore.user?.role === 'strategic_dept')
+
+  /**
    * Computed available years (use API data if available, fallback otherwise)
+   *
+   * 2026-12-08 需求7：非战略部移除未来年（接口多返回、持久化残留都不进选择器）；
+   * 战略部保留全量，用于规划下一年度。
    */
   const yearsForSelector = computed(() => {
-    if (availableYears.value.length > 0) {
-      return availableYears.value
-    }
-    return fallbackYears.value
+    const raw = availableYears.value.length > 0 ? availableYears.value : fallbackYears.value
+    return isStrategicDept.value ? raw : raw.filter(year => year <= realCurrentYear.value)
   })
 
   const cycleYearMap = computed(() => {
@@ -135,14 +184,24 @@ export const useTimeContextStore = defineStore('timeContext', () => {
   })
 
   /**
-   * Whether we're viewing historical data
+   * Whether we're viewing historical data（严格早于真实当前年；未来年不算历史）
    */
-  const isHistoricalMode = computed(() => currentYear.value !== realCurrentYear.value)
+  const isHistoricalMode = computed(() => currentYear.value < realCurrentYear.value)
 
   /**
-   * Whether the data is read-only (historical mode)
+   * Whether the data is read-only.
+   *
+   * 2026-12-08 需求7：
+   * - 历史年（< 真实当前年）维持原口径，一律只读；
+   * - 未来年（> 真实当前年）新增角色门禁：战略部可编辑（做下一年度规划），
+   *   非战略部只读；
+   * - 真实当前年可编辑。
    */
-  const isReadOnly = computed(() => isHistoricalMode.value)
+  const isReadOnly = computed(
+    () =>
+      isHistoricalMode.value ||
+      (currentYear.value > realCurrentYear.value && !isStrategicDept.value)
+  )
 
   /**
    * Whether we're viewing current year
@@ -288,6 +347,11 @@ export const useTimeContextStore = defineStore('timeContext', () => {
     return cycleYearMap.value.get(numericCycleId) ?? null
   }
 
+  /** 2026-12-08 需求7：通用兜底解析（API 映射 + 历史硬编码 + 4 位年份形态） */
+  function resolveCycleYearWithFallback(cycleId: unknown): number | null {
+    return resolveCycleIdYear(cycleId, cycleYearMap.value)
+  }
+
   // Auto-initialize on store creation
   initialize()
 
@@ -306,6 +370,7 @@ export const useTimeContextStore = defineStore('timeContext', () => {
     resetToCurrentYear,
     getYearStatus,
     resolveCycleYear,
+    resolveCycleYearWithFallback,
     switchYear,
     initialize
   }
