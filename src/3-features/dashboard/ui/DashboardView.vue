@@ -566,7 +566,6 @@ function openApprovalCenterFromDashboard() {
                               "
                               >{{ indicator.type1 }}</span
                             >
-                            <span class="indicator-progress">进度: {{ indicator.progress }}%</span>
                           </div>
                         </div>
                         <div
@@ -752,7 +751,6 @@ function openApprovalCenterFromDashboard() {
                               "
                               >{{ indicator.type1 }}</span
                             >
-                            <span class="indicator-progress">进度: {{ indicator.progress }}%</span>
                           </div>
                         </div>
                         <div
@@ -1032,7 +1030,6 @@ function openApprovalCenterFromDashboard() {
                               :title="`来源部门：${indicator.functionalOrgName}`"
                               >{{ indicator.functionalOrgName }}</span
                             >
-                            <span class="indicator-progress">进度: {{ indicator.progress }}%</span>
                           </div>
                         </div>
                         <div

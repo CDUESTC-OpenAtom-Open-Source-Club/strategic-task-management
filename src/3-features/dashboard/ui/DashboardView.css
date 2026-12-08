@@ -1110,10 +1110,6 @@
   border: 1px solid rgba(147, 51, 234, 0.3);
 }
 
-.indicator-progress {
-  color: var(--text-secondary);
-}
-
 /* 2026-12-08 需求6：学院下钻行的来源（归口）职能部门标签 */
 .indicator-source-tag {
   padding: 2px 6px;
