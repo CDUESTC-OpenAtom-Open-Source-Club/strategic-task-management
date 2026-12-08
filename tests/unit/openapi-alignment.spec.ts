@@ -50,10 +50,7 @@ const compatibilityWhitelist = [
   { method: 'post', path: '/api/v1/auth/dingtalk/switch' },
   // 2026-11-29 钉钉扫码登录（后端 develop 已有、main 的 openapi 基线未合并；
   // 兜底 CI checkout 旧基线的场景，与 switch 同因）
-  { method: 'post', path: '/api/v1/auth/dingtalk/qr-login' },
-  // 2026-12-07 SISM 批次3a 强制改密（后端并行开发中；登录响应可选字段
-  // forcePasswordChange / changePasswordToken 不影响旧基线，仅端点挂白名单）
-  { method: 'post', path: '/api/v1/auth/force-change-password' }
+  { method: 'post', path: '/api/v1/auth/dingtalk/qr-login' }
 ] as const
 
 function normalizePathLiteral(rawPath: string): string | null {
