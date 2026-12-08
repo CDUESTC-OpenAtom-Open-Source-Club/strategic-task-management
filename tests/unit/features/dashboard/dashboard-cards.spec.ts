@@ -227,6 +227,9 @@ describe('指标完成情况卡（STATUS）', () => {
     expect(card.findAll('.indicator-status-item')).toHaveLength(2)
     expect(card.text()).toContain('经费增长15%，总量达到1200万')
     expect(card.text()).toContain('获批省部级项目5项以上')
+    expect(card.text()).toContain('定量')
+    expect(card.text()).not.toContain('进度:')
+    expect(card.find('.indicator-progress').exists()).toBe(false)
     expect(wrapper.find('.benchmark-section .indicator-col').classes()).toContain('visible')
   })
 
@@ -291,6 +294,9 @@ describe('下钻后的月份指标卡', () => {
     expect(card.exists()).toBe(true)
     expect(card.text()).toContain('教务处 - 11月指标')
     expect(card.findAll('.indicator-status-item')).toHaveLength(2)
+    expect(card.text()).toContain('定量')
+    expect(card.text()).not.toContain('进度:')
+    expect(card.find('.indicator-progress').exists()).toBe(false)
   })
 
   it('学院下钻未选月份：卡片不渲染，「该月份暂无指标数据」不在 DOM', async () => {
@@ -313,6 +319,9 @@ describe('下钻后的月份指标卡', () => {
     const card = wrapper.find('.college-section .indicator-status-card')
     expect(card.exists()).toBe(true)
     expect(card.text()).toContain('计算机学院 - 11月指标')
+    expect(card.text()).toContain('定量')
+    expect(card.text()).not.toContain('进度:')
+    expect(card.find('.indicator-progress').exists()).toBe(false)
   })
 })
 
