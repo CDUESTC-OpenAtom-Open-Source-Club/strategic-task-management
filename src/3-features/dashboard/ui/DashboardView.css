@@ -1114,6 +1114,20 @@
   color: var(--text-secondary);
 }
 
+/* 2026-12-08 需求6：学院下钻行的来源（归口）职能部门标签 */
+.indicator-source-tag {
+  padding: 2px 6px;
+  border-radius: 4px;
+  font-size: 11px;
+  max-width: 140px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  background: rgba(144, 147, 153, 0.12);
+  color: #606266;
+  border: 1px solid rgba(144, 147, 153, 0.25);
+}
+
 .indicator-status-badge {
   flex-shrink: 0;
   padding: 4px 10px;
@@ -1184,6 +1198,41 @@
   font-size: 12px;
   line-height: 1.4;
   max-width: 200px;
+}
+
+/* 2026-12-08 需求2：进度填报内容 / 填报附件 */
+.indicator-detail-content .detail-value.report-description {
+  font-size: 12px;
+  line-height: 1.5;
+  max-width: 200px;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.indicator-detail-content .detail-value.report-attachments {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 2px;
+  font-size: 12px;
+}
+
+.indicator-detail-content .detail-value.report-attachments a {
+  color: var(--color-primary, #409eff);
+  text-decoration: none;
+  max-width: 200px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.indicator-detail-content .detail-value.report-attachments a:hover {
+  text-decoration: underline;
+}
+
+.indicator-detail-content .detail-placeholder {
+  color: var(--text-placeholder, #c0c4cc);
+  font-weight: 400;
 }
 
 .indicator-detail-content .status-tag {
@@ -1357,6 +1406,35 @@
   font-size: 13px;
   text-align: right;
   word-break: break-all;
+}
+
+/* 2026-12-08 需求2：详情弹窗的填报内容 / 附件（与悬浮卡同款） */
+.indicator-full-detail .detail-value.report-description {
+  font-size: 12px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.indicator-full-detail .detail-value.report-attachments {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 2px;
+}
+
+.indicator-full-detail .detail-value.report-attachments a {
+  color: #409eff;
+  text-decoration: none;
+}
+
+.indicator-full-detail .detail-value.report-attachments a:hover {
+  text-decoration: underline;
+}
+
+.indicator-full-detail .detail-placeholder {
+  color: #c0c4cc;
+  font-weight: 400;
 }
 
 /* ============ 指标承接汇总（2026-11-27 学院视角改造） ============ */

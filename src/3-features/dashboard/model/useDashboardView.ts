@@ -118,6 +118,19 @@ export function useDashboardView(props: DashboardViewProps) {
   // 指标状态类型
   type IndicatorStatus = 'normal' | 'ahead' | 'warning' | 'delayed'
 
+  /**
+   * 2026-12-08 需求2：行级明细附加载体（来自 dashboard/indicator-levels 接口）。
+   * 指标主表 Indicator 无这些字段，故在「下钻月份/学院」行对象上按可选字段透传，
+   * 悬浮卡与详情弹窗共用同一口径。
+   */
+  type IndicatorDetailFields = {
+    description?: string | null
+    attachments?: Array<{ name: string; url: string }> | null
+    functionalOrgName?: string | null
+    selfRating?: string | null
+    appraisalLevel?: string | null
+  }
+
   // 月份筛选和下钻状态（用于堆叠柱状图）
   // 默认展示「当前月」（1-based，年份由 timeContext 承载）：系统启用初期上月往往没有数据，
   // 默认当月保证首屏就有数据（2026-11-24：原「默认上月」在启用首月导致打开看板全空）
@@ -330,7 +343,13 @@ export function useDashboardView(props: DashboardViewProps) {
       .map(i => ({
         ...i,
         status: getIndicatorStatus(i),
-        targetProgress: getCurrentTargetProgress(i)
+        targetProgress: getCurrentTargetProgress(i),
+        // 2026-12-08 需求2：部门卡不挂行级鉴定明细，统一补空载体保证悬浮卡模板口径一致
+        description: null,
+        attachments: [] as Array<{ name: string; url: string }>,
+        functionalOrgName: null,
+        selfRating: null,
+        appraisalLevel: null
       }))
   })
 
@@ -548,6 +567,23 @@ export function useDashboardView(props: DashboardViewProps) {
     return 'normal'
   }
 
+  /**
+   * 2026-12-08 需求2：自评 / 鉴定等级（AHEAD/NORMAL/DELAYED）转中文展示。
+   * 空值统一显示「未填报」，不把空等级冒充「正常」。
+   */
+  const ratingLevelText = (level: string | null | undefined): string => {
+    if (level === 'AHEAD') {
+      return '超前'
+    }
+    if (level === 'NORMAL') {
+      return '正常'
+    }
+    if (level === 'DELAYED') {
+      return '滞后'
+    }
+    return '未填报'
+  }
+
   const loadDrillIndicatorLevels = async () => {
     if (!isDrillDown.value || !drilledDept.value) {
       return
@@ -732,6 +768,13 @@ export function useDashboardView(props: DashboardViewProps) {
         name: matched?.name ?? item.indicatorName ?? `指标 #${indicatorId}`,
         status: levelToIndicatorStatus(item.level),
         targetProgress: null,
+        // 2026-12-08 需求2/6：行级明细的填报内容与归口部门来自 indicator-levels 接口，
+        // 而非指标主表——逐字段透传，悬浮卡/详情弹窗/来源部门标签共用。
+        description: item.description ?? null,
+        attachments: item.attachments ?? [],
+        functionalOrgName: item.functionalOrgName ?? null,
+        selfRating: item.selfRating ?? null,
+        appraisalLevel: item.appraisalLevel ?? null,
         // 辅助标记：数据库仍有未关闭预警时在状态 tag 旁提示（不改变鉴定口径）
         alertHint: getDatabaseAlertStatus(matched ?? { indicatorId })
       }
@@ -834,6 +877,12 @@ export function useDashboardView(props: DashboardViewProps) {
         name: matched?.name ?? item.indicatorName ?? `指标 #${indicatorId}`,
         status: levelToIndicatorStatus(item.level),
         targetProgress: null,
+        // 2026-12-08 需求2/6：填报内容/附件/归口部门/自评鉴定等级来自行级明细接口
+        description: item.description ?? null,
+        attachments: item.attachments ?? [],
+        functionalOrgName: item.functionalOrgName ?? null,
+        selfRating: item.selfRating ?? null,
+        appraisalLevel: item.appraisalLevel ?? null,
         // 辅助标记：数据库仍有未关闭预警时在状态 tag 旁提示（不改变鉴定口径）
         alertHint: getDatabaseAlertStatus(matched ?? { indicatorId })
       }
@@ -1644,7 +1693,7 @@ export function useDashboardView(props: DashboardViewProps) {
 
   // A5 点行下钻：选中部门视图中的指标行，弹出完整详情卡（复用 popover 数据，不新增接口）
   const selectedIndicatorDetail = ref<{
-    dashboard: (typeof filteredDeptIndicators.value)[number]
+    dashboard: (typeof filteredDeptIndicators.value)[number] & IndicatorDetailFields
   } | null>(null)
 
   const handleIndicatorRowClick = (indicator: {
@@ -3133,6 +3182,7 @@ export function useDashboardView(props: DashboardViewProps) {
     handleSummaryDrillClick,
     handleBackToColleges,
     handleBackToDepts,
+    ratingLevelText,
     handleBreadcrumbNavigate,
     handleCloseCollegeMonthIndicatorCard,
     handleCloseIndicatorCard,

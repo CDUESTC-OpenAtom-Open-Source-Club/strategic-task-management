@@ -75,6 +75,7 @@ const {
   getIndicatorStatus,
   getStatusClass,
   getStatusText,
+  ratingLevelText,
   handleSummaryDrillClick,
   handleBackToColleges,
   handleBackToDepts,
@@ -592,6 +593,41 @@ function openApprovalCenterFromDashboard() {
                           indicator.taskContent || '未关联'
                         }}</span>
                       </div>
+                      <!-- 2026-12-08 需求2：行级填报内容与自评/鉴定等级（来自 indicator-levels） -->
+                      <div class="detail-row">
+                        <span class="detail-label">进度填报内容</span>
+                        <span class="detail-value report-description">{{
+                          indicator.description || '未填报'
+                        }}</span>
+                      </div>
+                      <div class="detail-row">
+                        <span class="detail-label">填报附件</span>
+                        <span class="detail-value report-attachments">
+                          <template v-if="indicator.attachments?.length">
+                            <a
+                              v-for="file in indicator.attachments"
+                              :key="file.url"
+                              :href="file.url"
+                              target="_blank"
+                              rel="noopener"
+                              >{{ file.name }}</a
+                            >
+                          </template>
+                          <span v-else class="detail-placeholder">未上传</span>
+                        </span>
+                      </div>
+                      <div class="detail-row">
+                        <span class="detail-label">自评等级</span>
+                        <span class="detail-value">{{
+                          ratingLevelText(indicator.selfRating)
+                        }}</span>
+                      </div>
+                      <div class="detail-row">
+                        <span class="detail-label">鉴定等级</span>
+                        <span class="detail-value">{{
+                          ratingLevelText(indicator.appraisalLevel)
+                        }}</span>
+                      </div>
                       <div class="detail-row">
                         <span class="detail-label">完成状态</span>
                         <span class="detail-value">
@@ -748,6 +784,41 @@ function openApprovalCenterFromDashboard() {
                         <span class="detail-label">所属战略任务</span>
                         <span class="detail-value task-content">{{
                           indicator.taskContent || '未关联'
+                        }}</span>
+                      </div>
+                      <!-- 2026-12-08 需求2：行级填报内容与自评/鉴定等级（来自 indicator-levels） -->
+                      <div class="detail-row">
+                        <span class="detail-label">进度填报内容</span>
+                        <span class="detail-value report-description">{{
+                          indicator.description || '未填报'
+                        }}</span>
+                      </div>
+                      <div class="detail-row">
+                        <span class="detail-label">填报附件</span>
+                        <span class="detail-value report-attachments">
+                          <template v-if="indicator.attachments?.length">
+                            <a
+                              v-for="file in indicator.attachments"
+                              :key="file.url"
+                              :href="file.url"
+                              target="_blank"
+                              rel="noopener"
+                              >{{ file.name }}</a
+                            >
+                          </template>
+                          <span v-else class="detail-placeholder">未上传</span>
+                        </span>
+                      </div>
+                      <div class="detail-row">
+                        <span class="detail-label">自评等级</span>
+                        <span class="detail-value">{{
+                          ratingLevelText(indicator.selfRating)
+                        }}</span>
+                      </div>
+                      <div class="detail-row">
+                        <span class="detail-label">鉴定等级</span>
+                        <span class="detail-value">{{
+                          ratingLevelText(indicator.appraisalLevel)
                         }}</span>
                       </div>
                       <div class="detail-row">
@@ -954,6 +1025,13 @@ function openApprovalCenterFromDashboard() {
                               "
                               >{{ indicator.type1 }}</span
                             >
+                            <!-- 2026-12-08 需求6：来源（归口）职能部门标签，只显示部门名 -->
+                            <span
+                              v-if="indicator.functionalOrgName"
+                              class="indicator-source-tag"
+                              :title="`来源部门：${indicator.functionalOrgName}`"
+                              >{{ indicator.functionalOrgName }}</span
+                            >
                             <span class="indicator-progress">进度: {{ indicator.progress }}%</span>
                           </div>
                         </div>
@@ -985,6 +1063,41 @@ function openApprovalCenterFromDashboard() {
                       <div class="detail-row">
                         <span class="detail-label">来源部门</span>
                         <span class="detail-value">{{ indicator.ownerDept }}</span>
+                      </div>
+                      <!-- 2026-12-08 需求2：行级填报内容与自评/鉴定等级（来自 indicator-levels） -->
+                      <div class="detail-row">
+                        <span class="detail-label">进度填报内容</span>
+                        <span class="detail-value report-description">{{
+                          indicator.description || '未填报'
+                        }}</span>
+                      </div>
+                      <div class="detail-row">
+                        <span class="detail-label">填报附件</span>
+                        <span class="detail-value report-attachments">
+                          <template v-if="indicator.attachments?.length">
+                            <a
+                              v-for="file in indicator.attachments"
+                              :key="file.url"
+                              :href="file.url"
+                              target="_blank"
+                              rel="noopener"
+                              >{{ file.name }}</a
+                            >
+                          </template>
+                          <span v-else class="detail-placeholder">未上传</span>
+                        </span>
+                      </div>
+                      <div class="detail-row">
+                        <span class="detail-label">自评等级</span>
+                        <span class="detail-value">{{
+                          ratingLevelText(indicator.selfRating)
+                        }}</span>
+                      </div>
+                      <div class="detail-row">
+                        <span class="detail-label">鉴定等级</span>
+                        <span class="detail-value">{{
+                          ratingLevelText(indicator.appraisalLevel)
+                        }}</span>
                       </div>
                       <div class="detail-row">
                         <span class="detail-label">完成状态</span>
@@ -1428,6 +1541,41 @@ function openApprovalCenterFromDashboard() {
         <span class="detail-label">所属战略任务</span>
         <span class="detail-value">{{
           selectedIndicatorDetail.dashboard.taskContent || '未关联'
+        }}</span>
+      </div>
+      <!-- 2026-12-08 需求2：行级填报内容与自评/鉴定等级（与悬浮卡同源） -->
+      <div class="detail-row">
+        <span class="detail-label">进度填报内容</span>
+        <span class="detail-value report-description">{{
+          selectedIndicatorDetail.dashboard.description || '未填报'
+        }}</span>
+      </div>
+      <div class="detail-row">
+        <span class="detail-label">填报附件</span>
+        <span class="detail-value report-attachments">
+          <template v-if="selectedIndicatorDetail.dashboard.attachments?.length">
+            <a
+              v-for="file in selectedIndicatorDetail.dashboard.attachments"
+              :key="file.url"
+              :href="file.url"
+              target="_blank"
+              rel="noopener"
+              >{{ file.name }}</a
+            >
+          </template>
+          <span v-else class="detail-placeholder">未上传</span>
+        </span>
+      </div>
+      <div class="detail-row">
+        <span class="detail-label">自评等级</span>
+        <span class="detail-value">{{
+          ratingLevelText(selectedIndicatorDetail.dashboard.selfRating)
+        }}</span>
+      </div>
+      <div class="detail-row">
+        <span class="detail-label">鉴定等级</span>
+        <span class="detail-value">{{
+          ratingLevelText(selectedIndicatorDetail.dashboard.appraisalLevel)
         }}</span>
       </div>
       <div class="detail-row">

@@ -192,6 +192,12 @@ export interface DashboardIndicatorLevelItem {
   appraisalLevel: string | null
   /** 有效等级（鉴定优先自评：COALESCE(appraisal_level, self_rating)，可能为空） */
   level: string | null
+  /** 2026-12-08 需求2：当月进度填报内容（plan_report_indicator.description，可能为空） */
+  description?: string | null
+  /** 2026-12-08 需求2：当月填报附件（plan_report_indicator.attachments，可能为空） */
+  attachments?: Array<{ name: string; url: string }> | null
+  /** 2026-12-08 需求2/6：来源（归口）职能部门名称（指标所属计划 functional_org_id，可能为空） */
+  functionalOrgName?: string | null
 }
 
 /** GET /api/v1/dashboard/indicator-levels?year=&month=&orgId= 响应（month=null 为年度模式） */

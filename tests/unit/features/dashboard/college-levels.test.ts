@@ -33,7 +33,17 @@ vi.mock('@/shared/api/monitoringApi', () => ({
   }
 }))
 
+vi.mock('element-plus', () => ({
+  ElMessage: {
+    success: vi.fn(),
+    warning: vi.fn(),
+    error: vi.fn(),
+    info: vi.fn()
+  }
+}))
+
 import { apiClient } from '@/shared/api/client'
+import { ElMessage } from 'element-plus'
 import { dashboardApi } from '@/features/dashboard/api/dashboardApi'
 import {
   aggregateCollegeLevels,
@@ -46,6 +56,8 @@ import type {
   DashboardCollegeLevelsTrendResponse
 } from '@/features/dashboard/api/dashboardApi'
 import { useDashboardView } from '@/features/dashboard/model/useDashboardView'
+import { useMessageStore } from '@/features/messages/model/message'
+import { useOrgStore } from '@/features/organization/model/store'
 
 const mockedGet = vi.mocked(apiClient.get)
 
@@ -568,7 +580,7 @@ describe('useDashboardView 学院等级/滞后任务数据流（API 供数 + 切
     expect(view.collegeChartEmptyText.value).toBe('该月暂无学院上报数据')
   })
 
-  it('滞后任务卡吃 delayed-indicators 真实源：切月同步重拉、TOP5 截断', async () => {
+  it('滞后任务卡吃 delayed-indicators 真实源：切月同步重拉、全量展示（2026-12-08 需求5 放开 TOP5 截断）', async () => {
     setActivePinia(createPinia())
     const items = Array.from({ length: 7 }, (_, index) => ({
       indicatorId: 100 + index,
@@ -598,13 +610,21 @@ describe('useDashboardView 学院等级/滞后任务数据流（API 供数 + 切
       year: view.timeContext.currentYear,
       month: view.selectedMonth.value
     })
-    expect(view.delayedTasks.value).toHaveLength(5)
+    // 2026-12-08 需求5：不再 TOP5 截断，后端全量 7 条全展示（滚动交给表格 max-height）
+    expect(view.delayedTasks.value).toHaveLength(7)
     expect(view.delayedTasks.value[0]).toMatchObject({
       id: 100,
       name: '滞后指标1',
       dept: '计算机学院',
       levelText: '滞后'
     })
+
+    // 催办状态批量查询同步放开截断：按全量 7 个 indicatorId 一次查询
+    const statusCalls = vi
+      .mocked(apiClient.post)
+      .mock.calls.filter(call => call[0] === '/indicators/reminders/statuses')
+    expect(statusCalls.length).toBeGreaterThan(0)
+    expect(statusCalls.at(-1)?.[1]).toEqual({ indicatorIds: [100, 101, 102, 103, 104, 105, 106] })
 
     // 切月：滞后清单与分布图同源重拉（selectedMonth 变化触发）
     // 目标月不硬编码：默认月已改为当前月，切换目标只要求"与当前默认月不同"即可触发 watch
@@ -687,5 +707,194 @@ describe('useDashboardView 学院等级/滞后任务数据流（API 供数 + 切
     expect(view.collegeLevelsLoading.value).toBe(false)
     expect(view.delayedTasksLoading.value).toBe(false)
     expect(view.collegeChartHasData.value).toBe(false)
+  })
+
+  /**
+   * 2026-12-08 需求5：一键全部催办（原 VIEW ALL ISSUES 死按钮改造）。
+   * 口径：顺序循环单条催办接口；reminded/canRemind=false/reminding 行跳过不发；
+   * 409（24h 冷却）/403 计「跳过」，其余异常计「失败」；最终汇总提示
+   * （成功 N 条、跳过 M 条、失败 K 条）；完成后重拉催办状态 + 刷新消息中心。
+   */
+  it('一键全部催办：跳过已催办行、409 计跳过、失败计失败，完成后重拉状态并刷新消息中心', async () => {
+    setActivePinia(createPinia())
+    const items = [
+      {
+        indicatorId: 201,
+        indicatorName: '可催办A',
+        orgId: 57,
+        orgName: '计算机学院',
+        ownerOrgName: '战略发展部',
+        selfRating: 'DELAYED',
+        appraisalLevel: 'DELAYED'
+      },
+      {
+        indicatorId: 202,
+        indicatorName: '已催办B',
+        orgId: 57,
+        orgName: '计算机学院',
+        ownerOrgName: '战略发展部',
+        selfRating: 'DELAYED',
+        appraisalLevel: 'DELAYED'
+      },
+      {
+        indicatorId: 203,
+        indicatorName: '冷却C',
+        orgId: 57,
+        orgName: '计算机学院',
+        ownerOrgName: '战略发展部',
+        selfRating: 'DELAYED',
+        appraisalLevel: 'DELAYED'
+      },
+      {
+        indicatorId: 204,
+        indicatorName: '失败D',
+        orgId: 57,
+        orgName: '计算机学院',
+        ownerOrgName: '战略发展部',
+        selfRating: 'DELAYED',
+        appraisalLevel: 'DELAYED'
+      }
+    ]
+    mockedGet.mockImplementation(async (url: string) => {
+      if (url === '/dashboard/delayed-indicators') {
+        return { year: 2026, month: 10, items }
+      }
+      if (url === '/dashboard/appraisal-summary') {
+        return { year: 2026, month: 10, latestMonth: 0, departments: [], departmentMonths: [] }
+      }
+      return { year: 2026, month: 10, colleges: [] }
+    })
+    const mockedPost = vi.mocked(apiClient.post)
+    mockedPost.mockImplementation(async (url: string) => {
+      if (url === '/indicators/203/reminders') {
+        throw { response: { status: 409, data: { message: '24小时内已催办过，请勿重复催办' } } }
+      }
+      if (url === '/indicators/204/reminders') {
+        throw { response: { status: 500, data: { message: '服务器开小差了' } } }
+      }
+      if (url === '/indicators/reminders/statuses') {
+        return {
+          data: {
+            data: [{ indicatorId: 202, lastRemindedAt: '2026-12-01T10:00:00Z', canRemind: false }]
+          }
+        }
+      }
+      return {}
+    })
+
+    const view = useDashboardView({})
+    await view.loadDelayedTasks()
+    await flushPromises()
+
+    const messageStore = useMessageStore()
+    const refreshSpy = vi.spyOn(messageStore, 'refreshMessageCenter').mockResolvedValue()
+
+    expect(view.delayedTasks.value.find(task => task.id === 202)?.reminded).toBe(true)
+    expect(view.delayedTasks.value.find(task => task.id === 202)?.canRemind).toBe(false)
+
+    await view.handleUrgeAll()
+    await flushPromises()
+
+    // 已催办行（202）不发请求；201 成功 / 203 409 跳过 / 204 失败，按清单顺序循环
+    const reminderUrls = mockedPost.mock.calls
+      .filter(call => String(call[0]).endsWith('/reminders'))
+      .map(call => call[0])
+    expect(reminderUrls).toEqual([
+      '/indicators/201/reminders',
+      '/indicators/203/reminders',
+      '/indicators/204/reminders'
+    ])
+    // 完成后重拉催办状态 + 刷新消息中心
+    expect(
+      mockedPost.mock.calls.filter(call => call[0] === '/indicators/reminders/statuses').length
+    ).toBeGreaterThan(0)
+    expect(refreshSpy).toHaveBeenCalled()
+    // 汇总提示：成功 1（201）+ 跳过 2（202 已催办 + 203 冷却）+ 失败 1（204）
+    expect(vi.mocked(ElMessage.error)).toHaveBeenCalledWith(
+      expect.stringContaining('成功 1 条、跳过 2 条、失败 1 条')
+    )
+    // 循环结束后 loading/进度复位
+    expect(view.urgeAllLoading.value).toBe(false)
+    expect(view.urgeAllProgress.value).toBe('')
+  })
+
+  it('一键全部催办：无可催办行直接提示，不发起任何请求', async () => {
+    setActivePinia(createPinia())
+    mockedGet.mockImplementation(async (url: string) => {
+      if (url === '/dashboard/delayed-indicators') {
+        return { year: 2026, month: 10, items: [] }
+      }
+      if (url === '/dashboard/appraisal-summary') {
+        return { year: 2026, month: 10, latestMonth: 0, departments: [], departmentMonths: [] }
+      }
+      return { year: 2026, month: 10, colleges: [] }
+    })
+
+    const view = useDashboardView({})
+    await view.loadDelayedTasks()
+    await flushPromises()
+
+    await view.handleUrgeAll()
+
+    expect(vi.mocked(ElMessage.info)).toHaveBeenCalledWith('当前没有滞后任务，无需催办')
+    expect(
+      vi.mocked(apiClient.post).mock.calls.filter(call => String(call[0]).endsWith('/reminders'))
+    ).toHaveLength(0)
+  })
+
+  /**
+   * 2026-12-08 需求2/6：行级明细的填报内容/附件/归口部门/自评鉴定等级
+   * 从 indicator-levels 接口逐字段透传到学院下钻行，供悬浮卡、详情弹窗与
+   * 来源部门标签共用；等级中文映射空值不冒充「正常」。
+   */
+  it('学院下钻行透传填报内容/附件/归口部门/自评鉴定等级（2026-12-08 需求2/6）', async () => {
+    setActivePinia(createPinia())
+    const orgStore = useOrgStore()
+    orgStore.departments = [
+      { id: 57, name: '计算机学院', type: 'secondary_college' as const, sortOrder: 2 }
+    ]
+    mockedGet.mockImplementation(async (url: string) => {
+      if (url === '/dashboard/indicator-levels') {
+        return {
+          year: 2026,
+          month: null,
+          orgId: 57,
+          items: [
+            {
+              indicatorId: 301,
+              indicatorName: '填报明细指标',
+              month: 10,
+              selfRating: 'NORMAL',
+              appraisalLevel: 'AHEAD',
+              level: 'AHEAD',
+              description: '本月完成阶段性目标',
+              attachments: [{ name: '佐证.pdf', url: 'https://example.com/a.pdf' }],
+              functionalOrgName: '教务处'
+            }
+          ]
+        }
+      }
+      return { year: 2026, month: 10, colleges: [] }
+    })
+
+    const view = useDashboardView({})
+    view.isCollegeDrillDown.value = true
+    view.drilledCollege.value = '计算机学院'
+    view.selectedMonthInCollegeDrillDown.value = 10
+    await flushPromises()
+
+    expect(view.collegeMonthIndicators.value.find(i => String(i.id) === '301')).toMatchObject({
+      name: '填报明细指标',
+      status: 'ahead',
+      description: '本月完成阶段性目标',
+      attachments: [{ name: '佐证.pdf', url: 'https://example.com/a.pdf' }],
+      functionalOrgName: '教务处',
+      selfRating: 'NORMAL',
+      appraisalLevel: 'AHEAD'
+    })
+    expect(view.ratingLevelText('AHEAD')).toBe('超前')
+    expect(view.ratingLevelText('NORMAL')).toBe('正常')
+    expect(view.ratingLevelText('DELAYED')).toBe('滞后')
+    expect(view.ratingLevelText(null)).toBe('未填报')
   })
 })
