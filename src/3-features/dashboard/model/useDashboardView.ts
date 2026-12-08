@@ -1773,9 +1773,10 @@ export function useDashboardView(props: DashboardViewProps) {
   // 旧判定 progress<50 已死：等级制填报后 indicator.progress 恒 0，所有指标都会被误判滞后。
   // 现由后端 /dashboard/delayed-indicators 供数（只算已提交/已审批月报、
   // appraisal_level 优先 self_rating 兜底、按指标 ID 去重），催办链路复用原接口。
+  // 2026-12-08（需求5）：放开前端 TOP5 硬截断——后端本就返回全量，列表/催办状态
+  // 批量查询/watch 三处联动一起去掉 slice，显示不全由表格 max-height 滚动解决。
   const delayedTasksLoading = ref(false)
   const delayedTaskItems = ref<DashboardDelayedIndicatorItem[]>([])
-  const DELAYED_TASKS_LIMIT = 5
 
   const loadDelayedTasks = async () => {
     const isCurrentScope = captureMonthScope()
@@ -1811,7 +1812,6 @@ export function useDashboardView(props: DashboardViewProps) {
 
   const loadReminderStatuses = async () => {
     const indicatorIds = delayedTaskItems.value
-      .slice(0, DELAYED_TASKS_LIMIT)
       .map(item => Number(item.indicatorId))
       .filter(Number.isFinite)
     if (indicatorIds.length === 0) {
@@ -1830,20 +1830,16 @@ export function useDashboardView(props: DashboardViewProps) {
   }
 
   watch(
-    () =>
-      delayedTaskItems.value
-        .slice(0, DELAYED_TASKS_LIMIT)
-        .map(item => item.indicatorId)
-        .join(','),
+    () => delayedTaskItems.value.map(item => item.indicatorId).join(','),
     () => {
       void loadReminderStatuses()
     },
     { immediate: true }
   )
 
-  // 滞后任务列表（TOP N，催办所需字段与旧结构对齐）
+  // 滞后任务列表（全量，2026-12-08 需求5 放开 TOP5 截断；催办所需字段与旧结构对齐）
   const delayedTasks = computed(() => {
-    return delayedTaskItems.value.slice(0, DELAYED_TASKS_LIMIT).map(item => {
+    return delayedTaskItems.value.map(item => {
       const status = reminderStatuses.value[item.indicatorId]
       const reminded = Boolean(status?.lastRemindedAt) && !(status?.canRemind ?? true)
 
@@ -1896,6 +1892,90 @@ export function useDashboardView(props: DashboardViewProps) {
         ...remindingMap.value,
         [task.id]: false
       }
+    }
+  }
+
+  /**
+   * 一键全部催办（2026-12-08 需求5，替代原「VIEW ALL ISSUES」死按钮）。
+   *
+   * <p>对滞后清单**顺序循环**调用单条催办接口 sendReminder(indicatorId)（复用既有
+   * POST /indicators/{id}/reminders，无批量接口），逐条推进度反馈（按钮文案
+   * 「催办中 3/12」）。循环期间按钮 loading + 禁用防双击。</p>
+   *
+   * <p>跳过口径：reminded=true（已催办）/ canRemind=false（无权限或冷却）/
+   * reminding=true（在途）的行不发起请求。结果聚合：HTTP 409（24h 冷却）与
+   * 403（无权限）按「跳过」计，其余异常按「失败」计——两者都只进最终汇总提示
+   * （成功 N 条、跳过 M 条、失败 K 条），不逐条弹窗打断。全部发完后重拉催办状态
+   * + 刷新消息中心，行内按钮随即变「已催办」。</p>
+   */
+  const urgeAllLoading = ref(false)
+  /** 循环进度文案（按钮 label 用，如「催办中 3/12」） */
+  const urgeAllProgress = ref('')
+
+  const handleUrgeAll = async () => {
+    if (urgeAllLoading.value) {
+      return
+    }
+    const targets = delayedTasks.value
+    if (targets.length === 0) {
+      ElMessage.info('当前没有滞后任务，无需催办')
+      return
+    }
+
+    const pending = targets.filter(task => !task.reminded && task.canRemind && !task.reminding)
+    const preSkipped = targets.length - pending.length
+    if (pending.length === 0) {
+      ElMessage.info('所有滞后任务均已催办或在冷却中，无需重复催办')
+      return
+    }
+
+    urgeAllLoading.value = true
+    let successCount = 0
+    let skippedCount = preSkipped
+    let failedCount = 0
+    const skipNotes: string[] = []
+    const failureNotes: string[] = []
+
+    try {
+      for (let index = 0; index < pending.length; index++) {
+        const task = pending[index]
+        urgeAllProgress.value = `催办中 ${index + 1}/${pending.length}`
+        remindingMap.value = { ...remindingMap.value, [task.id]: true }
+        try {
+          await dashboardApi.sendReminder(task.id)
+          successCount += 1
+        } catch (error: any) {
+          const status = Number(error?.response?.status)
+          const note = error?.response?.data?.message || error?.message || ''
+          if (status === 409 || status === 403) {
+            // 409=24h 冷却期内、403=无催办权限：业务性跳过，不按失败计
+            skippedCount += 1
+            if (note) {
+              skipNotes.push(note)
+            }
+          } else {
+            failedCount += 1
+            failureNotes.push(note || `向 ${task.dept} 发送催办通知失败`)
+          }
+        } finally {
+          remindingMap.value = { ...remindingMap.value, [task.id]: false }
+        }
+      }
+
+      // 完成后重拉催办状态 + 刷新消息中心，行内按钮随即变「已催办」
+      await Promise.all([loadReminderStatuses(), messageStore.refreshMessageCenter()])
+
+      const summary = `催办完成：成功 ${successCount} 条、跳过 ${skippedCount} 条、失败 ${failedCount} 条`
+      if (failedCount > 0) {
+        ElMessage.error(failureNotes.length > 0 ? `${summary}（${failureNotes[0]}）` : summary)
+      } else if (skippedCount > preSkipped && skipNotes.length > 0) {
+        ElMessage.warning(`${summary}（${skipNotes[0]}）`)
+      } else {
+        ElMessage.success(summary)
+      }
+    } finally {
+      urgeAllLoading.value = false
+      urgeAllProgress.value = ''
     }
   }
 
@@ -3071,6 +3151,9 @@ export function useDashboardView(props: DashboardViewProps) {
     handleSourceClick,
     handleStatusFilterClick,
     handleUrge,
+    handleUrgeAll,
+    urgeAllLoading,
+    urgeAllProgress,
     helpTexts,
     initBenchmarkChart,
     initCollegeChart,

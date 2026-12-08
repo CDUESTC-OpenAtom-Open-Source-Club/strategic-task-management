@@ -97,6 +97,9 @@ const {
   handleSourceClick,
   handleStatusFilterClick,
   handleUrge,
+  handleUrgeAll,
+  urgeAllLoading,
+  urgeAllProgress,
   helpTexts,
   initBenchmarkChart,
   initCollegeChart,
@@ -1188,15 +1191,29 @@ function openApprovalCenterFromDashboard() {
                 <span class="card-subtitle">HIGH PRIORITY PENDING ACTIONS</span>
               </div>
             </div>
-            <el-button link type="primary" size="small" class="view-all-btn"
-              >VIEW ALL ISSUES →</el-button
+            <!-- 2026-12-08（需求5）：原「VIEW ALL ISSUES →」死按钮（无 @click）改造为
+                 一键全部催办：顺序循环单条催办接口，进度在按钮文案上反馈
+                 （催办中 3/12），循环期间 loading + 禁用防双击；结果聚合见
+                 useDashboardView handleUrgeAll（409/403 计跳过，最终汇总提示）。 -->
+            <el-button
+              type="danger"
+              size="small"
+              class="urge-all-btn"
+              :loading="urgeAllLoading"
+              :disabled="urgeAllLoading"
+              @click="handleUrgeAll"
             >
+              {{ urgeAllLoading ? urgeAllProgress : '一键全部催办' }}
+            </el-button>
           </div>
         </template>
+        <!-- 2026-12-08（需求5）：滞后清单放开 TOP5 截断后全量展示，
+             超出 360px 由表格自身滚动（max-height 让滚动条自然出现） -->
         <el-table
           v-loading="delayedTasksLoading"
           :data="delayedTasks"
           style="width: 100%"
+          max-height="360"
           :show-header="true"
           class="task-table"
         >
