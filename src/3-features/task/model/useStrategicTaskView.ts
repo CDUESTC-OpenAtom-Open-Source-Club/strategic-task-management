@@ -93,6 +93,7 @@ import {
   type CollegeReportScopeIndicatorLike,
   type CollegeReportScopePlanLike
 } from '@/features/task/lib/collegeReportScope'
+import { isCollegeDeptWhitelisted } from '@/features/task/lib/collegeDeptWhitelist'
 import { ApprovalProgressDrawer } from '@/features/approval'
 import { notifyApprovalStateRefresh } from '@/features/approval/lib'
 import { useApprovalRouteAutopen } from '@/features/approval/lib'
@@ -6306,6 +6307,11 @@ export function useStrategicTaskView(props: StrategicTaskViewProps) {
    * （异步刷新链，见 refreshCollegeDeptPhaseReportStatuses）。用户口径：下发
    * 阶段显示下发侧状态（草稿/审批中/已下发）；已下发之后显示上报侧最新状态
    * （审批中/已回退/已上报，无上报=已下发），不允许空白。</p>
+   *
+   * <p>2026-12-08（需求3 用户拍板）：入口按 7 个职能部门白名单过滤
+   * （lib COLLEGE_DEPT_DROPDOWN_WHITELIST / isCollegeDeptWhitelisted，orgId + 归一化
+   * 名称双校验），其余职能部门不再出现。两个来源循环（职能部门清单、学院行兜底）
+   * 都要过同一道白名单。</p>
    */
   const collegeDeptDropdownItems = computed(() => {
     const dispatchByDept = new Map(collegeDeptDispatchOptions.value.map(item => [item.dept, item]))
@@ -6321,6 +6327,10 @@ export function useStrategicTaskView(props: StrategicTaskViewProps) {
     for (const dept of functionalDepartments.value) {
       const name = normalizeDepartmentName(dept)
       if (!name || seen.has(name)) {
+        continue
+      }
+      // 需求3 白名单：orgId + 名称双校验，非白名单部门不进下拉
+      if (!isCollegeDeptWhitelisted(resolveDepartmentIdByName(name), name)) {
         continue
       }
       seen.add(name)
@@ -6343,20 +6353,26 @@ export function useStrategicTaskView(props: StrategicTaskViewProps) {
     // 归属部门可能不在「职能部门」清单里（例如战略部直发的存量行），补在后面，
     // 否则这些行在列表里能看到、却无法被单独筛出来。
     for (const [dept, hit] of dispatchByDept.entries()) {
-      if (!seen.has(dept)) {
-        items.push({
-          dept,
-          count: hit.count,
-          eligible: hit.eligible,
-          dispatchStatus: hit.dispatchStatus,
-          reportStatus: hit.reportStatus,
-          phaseBadge:
-            resolveCollegeDeptPhaseBadge({
-              planStatus: collegeDeptPlanWinnerByDept.value.get(dept)?.status,
-              reportStatus: collegeDeptReportStatusByDept.value.get(dept)
-            }) ?? COLLEGE_DEPT_NOT_DISPATCHED_BADGE
-        })
+      if (seen.has(dept)) {
+        continue
       }
+      // 需求3 白名单：兜底来源同样过滤，防止绕过职能部门清单混入
+      const normalizedName = normalizeDepartmentName(dept)
+      if (!isCollegeDeptWhitelisted(resolveDepartmentIdByName(normalizedName), normalizedName)) {
+        continue
+      }
+      items.push({
+        dept,
+        count: hit.count,
+        eligible: hit.eligible,
+        dispatchStatus: hit.dispatchStatus,
+        reportStatus: hit.reportStatus,
+        phaseBadge:
+          resolveCollegeDeptPhaseBadge({
+            planStatus: collegeDeptPlanWinnerByDept.value.get(dept)?.status,
+            reportStatus: collegeDeptReportStatusByDept.value.get(dept)
+          }) ?? COLLEGE_DEPT_NOT_DISPATCHED_BADGE
+      })
     }
     return items
   })
