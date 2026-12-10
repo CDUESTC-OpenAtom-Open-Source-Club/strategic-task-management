@@ -119,6 +119,9 @@ const {
   collegeTableData,
   collegeTotalWeight,
   collegeTotalWeightStable,
+  // 2026-12-09：超级管理员组织只读查看者（写按钮置灰 + tooltip）
+  superadminReadOnly,
+  superadminReadOnlyTip,
   canEditChildManualAlert,
   childManualAlertEditable,
   childManualAlertLockHint,
@@ -807,6 +810,11 @@ const _getManualAlertTagType = (severity?: string | null): 'success' | 'info' | 
 }
 
 const openDistributionImportDialog = () => {
+  // 2026-12-09：超级管理员组织只读查看者——导入属写入口，置灰外再兜一道
+  if (superadminReadOnly.value) {
+    ElMessage.warning(superadminReadOnlyTip.value)
+    return
+  }
   if (!distributionImportEnabled) {
     ElMessage.warning(distributionImportDisabledReason)
     return
@@ -865,8 +873,14 @@ const handleDistributionImportCommitted = async () => {
           selectedCollege &&
           (collegeOverallStatus.label === '暂无指标' || currentCollegePlanActionState === 'draft')
         "
-        :disabled="copySourceCollegeOptions.length === 0"
-        :title="copySourceCollegeOptions.length === 0 ? '暂无其它学院可复制指标' : ''"
+        :disabled="copySourceCollegeOptions.length === 0 || superadminReadOnly"
+        :title="
+          superadminReadOnly
+            ? superadminReadOnlyTip
+            : copySourceCollegeOptions.length === 0
+              ? '暂无其它学院可复制指标'
+              : ''
+        "
         @click="openCopyIndicatorsDialog"
       >
         复制其他学院指标
@@ -1016,6 +1030,8 @@ const handleDistributionImportCommitted = async () => {
               <el-button
                 v-if="distributionImportEnabled && canWriteDistribution"
                 :icon="Upload"
+                :disabled="superadminReadOnly"
+                :title="superadminReadOnly ? superadminReadOnlyTip : ''"
                 @click="openDistributionImportDialog"
               >
                 导入
@@ -1034,7 +1050,12 @@ const handleDistributionImportCommitted = async () => {
               -->
               <template v-if="canOperateDistribution && !timeContext.isReadOnly">
                 <template v-if="collegeOverallStatus.label === '暂无指标' && canEditChild">
-                  <el-button type="primary" @click="openAddIndicatorForm">
+                  <el-button
+                    type="primary"
+                    :disabled="superadminReadOnly"
+                    :title="superadminReadOnly ? superadminReadOnlyTip : ''"
+                    @click="openAddIndicatorForm"
+                  >
                     <el-icon><Plus /></el-icon>
                     新增指标
                   </el-button>
@@ -1053,7 +1074,12 @@ const handleDistributionImportCommitted = async () => {
                     </el-button>
                   </div>
                   <template v-if="currentCollegePlanActionState === 'draft' && canEditChild">
-                    <el-button type="primary" @click="openAddIndicatorForm">
+                    <el-button
+                      type="primary"
+                      :disabled="superadminReadOnly"
+                      :title="superadminReadOnly ? superadminReadOnlyTip : ''"
+                      @click="openAddIndicatorForm"
+                    >
                       <el-icon><Plus /></el-icon>
                       新增指标
                     </el-button>
@@ -1069,11 +1095,16 @@ const handleDistributionImportCommitted = async () => {
                     <el-button
                       :type="distributionSubmitButtonType"
                       :loading="isBatchDistributing"
+                      :disabled="superadminReadOnly"
                       :class="{
                         'is-disabled': Boolean(distributionSubmitButtonStableDisabledReason)
                       }"
                       :aria-disabled="Boolean(distributionSubmitButtonStableDisabledReason)"
-                      :title="distributionSubmitButtonStableDisabledReason"
+                      :title="
+                        superadminReadOnly
+                          ? superadminReadOnlyTip
+                          : distributionSubmitButtonStableDisabledReason
+                      "
                       @click="handleDistributionSubmitGate(selectedCollege)"
                     >
                       <el-icon><Promotion /></el-icon>
@@ -1084,8 +1115,10 @@ const handleDistributionImportCommitted = async () => {
                     <el-button
                       :type="withdrawButtonType"
                       :loading="isBatchDistributing"
-                      :disabled="withdrawButtonDisabled"
-                      :title="withdrawButtonDisabledReason"
+                      :disabled="withdrawButtonDisabled || superadminReadOnly"
+                      :title="
+                        superadminReadOnly ? superadminReadOnlyTip : withdrawButtonDisabledReason
+                      "
                       @click="handleBatchWithdraw(selectedCollege)"
                     >
                       <el-icon><Promotion /></el-icon>
@@ -1343,7 +1376,8 @@ const handleDistributionImportCommitted = async () => {
                           type="danger"
                           size="small"
                           :loading="isDeletingChild(row.child)"
-                          :disabled="isDeletingChild(row.child)"
+                          :disabled="isDeletingChild(row.child) || superadminReadOnly"
+                          :title="superadminReadOnly ? superadminReadOnlyTip : ''"
                           @click="removeChildIndicator(row.child)"
                         >
                           <el-icon v-if="!isDeletingChild(row.child)"><Close /></el-icon>
@@ -1358,6 +1392,8 @@ const handleDistributionImportCommitted = async () => {
                           link
                           type="danger"
                           size="small"
+                          :disabled="superadminReadOnly"
+                          :title="superadminReadOnly ? superadminReadOnlyTip : ''"
                           @click="removeNewChildRow(row.parentIndicatorId, row.rowIndex)"
                         >
                           <el-icon><Close /></el-icon>删除
@@ -1474,7 +1510,8 @@ const handleDistributionImportCommitted = async () => {
                 <el-button
                   type="primary"
                   :loading="isSavingIndicator"
-                  :disabled="isSavingIndicator"
+                  :disabled="isSavingIndicator || superadminReadOnly"
+                  :title="superadminReadOnly ? superadminReadOnlyTip : ''"
                   @click="saveNewIndicator"
                 >
                   {{ isSavingIndicator ? '保存中' : '保存' }}
@@ -1715,7 +1752,8 @@ const handleDistributionImportCommitted = async () => {
         <el-button
           type="primary"
           :loading="approvalSubmitting"
-          :disabled="approvalPreviewLoading || !approvalWorkflowPreview"
+          :disabled="approvalPreviewLoading || !approvalWorkflowPreview || superadminReadOnly"
+          :title="superadminReadOnly ? superadminReadOnlyTip : ''"
           @click="confirmDepartmentPlanApprovalSubmission"
         >
           确认发起
@@ -1757,7 +1795,13 @@ const handleDistributionImportCommitted = async () => {
 
       <template #footer>
         <el-button @click="closeCopyIndicatorsDialog">取消</el-button>
-        <el-button type="primary" @click="copyIndicatorsFromCollege">确认复制</el-button>
+        <el-button
+          type="primary"
+          :disabled="superadminReadOnly"
+          :title="superadminReadOnly ? superadminReadOnlyTip : ''"
+          @click="copyIndicatorsFromCollege"
+          >确认复制</el-button
+        >
       </template>
     </el-dialog>
 
