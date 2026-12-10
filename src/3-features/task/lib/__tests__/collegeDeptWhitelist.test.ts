@@ -43,6 +43,16 @@ describe('collegeDeptWhitelist 学院页签职能部门下拉白名单', () => {
     expect(isCollegeDeptWhitelisted(41, '学生工作处')).toBe(true)
   })
 
+  it('org 41 组织库真实形态「党委学工部 | 学生工作处」（「|」两侧带空格）放行', () => {
+    expect(isCollegeDeptWhitelisted(41, '党委学工部 | 学生工作处')).toBe(true)
+    expect(isCollegeDeptWhitelisted(41, '  党委学工部 | 学生工作处  ')).toBe(true)
+  })
+
+  it('org 41 名称不匹配时仍拦截（双校验不放水）', () => {
+    expect(isCollegeDeptWhitelisted(41, '党委宣传部 | 宣传策划部')).toBe(false)
+    expect(isCollegeDeptWhitelisted(41, '教务处')).toBe(false)
+  })
+
   it('空名/空白串一律拦截', () => {
     expect(isCollegeDeptWhitelisted(44, '')).toBe(false)
     expect(isCollegeDeptWhitelisted(44, '   ')).toBe(false)
