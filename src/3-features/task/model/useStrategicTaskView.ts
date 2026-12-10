@@ -482,7 +482,18 @@ export function useStrategicTaskView(props: StrategicTaskViewProps) {
       return
     }
 
-    selectedDepartment.value = departments[0] ?? ''
+    // 2026-12-10（用户反馈）：超级管理员（admin 组织且非战略部本体）是全校只读视角，
+    // 默认选中部门应为「战略发展部」（全校口径）而不是部门列表第一个（党委办公室），
+    // 否则首屏落在某个无关部门上，需要手动切换才能看到全局。
+    if (isSuperadminReadOnlyViewer(authStore.user?.orgType, authStore.user?.orgId)) {
+      const strategicName = strategicDeptName.value
+      const matchedStrategic = strategicName
+        ? departments.find(dept => normalizeDepartmentName(dept) === strategicName)
+        : undefined
+      selectedDepartment.value = matchedStrategic ?? strategicName ?? departments[0] ?? ''
+    } else {
+      selectedDepartment.value = departments[0] ?? ''
+    }
     if (selectedDepartment.value) {
       persistSelectedDepartment(selectedDepartment.value)
     }
