@@ -74,7 +74,8 @@ describe('B4 契约：未下发计划上下文的学院页签写入口按计划�
   })
 
   it('视图：发起异动按钮经 mutationSubmitBlocked 置灰（tooltip 内容来自 reason）', () => {
-    expect(viewSource).toContain(':disabled="mutationSubmitBlocked"')
-    expect(viewSource).toContain(':content="mutationSubmitBlockedReason"')
+    // 2026-12-09：超管只读视角并入同一 disabled/tooltip，原 reason 仍为置灰依据
+    expect(viewSource).toContain(':disabled="mutationSubmitBlocked || superadminReadOnly"')
+    expect(viewSource).toContain(': mutationSubmitBlockedReason')
   })
 })

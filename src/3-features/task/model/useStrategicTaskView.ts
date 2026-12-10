@@ -33,6 +33,10 @@ import {
   resolveRowOwnerDept as resolveRowOwnerDeptPure,
   STRATEGIC_DEPT_ROLE
 } from '@/5-shared/lib/permissions/strategyDispatchAccess'
+import {
+  isSuperadminReadOnlyViewer,
+  SUPERADMIN_READONLY_TIP
+} from '@/5-shared/lib/permissions/strategicOrgAccess'
 import AppAvatar from '@/shared/ui/avatar/AppAvatar.vue'
 import { logger } from '@/shared/lib/utils/logger'
 import { resolveIndicatorYear } from '@/shared/lib/utils/indicatorYear'
@@ -94,6 +98,7 @@ import {
   type CollegeReportScopePlanLike
 } from '@/features/task/lib/collegeReportScope'
 import { isCollegeDeptWhitelisted } from '@/features/task/lib/collegeDeptWhitelist'
+import { buildDepartmentNameIdMap } from '@/features/task/lib/departmentNameIdMap'
 import { ApprovalProgressDrawer } from '@/features/approval'
 import { notifyApprovalStateRefresh } from '@/features/approval/lib'
 import { useApprovalRouteAutopen } from '@/features/approval/lib'
@@ -218,6 +223,34 @@ export function useStrategicTaskView(props: StrategicTaskViewProps) {
     }
     return isCurrentUserReporter.value
   })
+
+  /**
+   * 超级管理员组织「只读查看者」（2026-12-09 用户定案）。
+   *
+   * 超级管理员组织（orgType=admin 且 orgId !== 35）的账号只做只读查看：
+   * 新增行/导入/下发/发起审批/删除/编辑保存等写入口统一置灰并给出 tooltip，
+   * 避免点击后才被后端 @PreAuthorize 以 403 拒绝。orgId=35（战略发展部）不受影响；
+   * 导出/下载/查看审批/详情等读操作保持可点。
+   */
+  const superadminReadOnly = computed(() =>
+    isSuperadminReadOnlyViewer(authStore.user?.orgType, authStore.user?.orgId)
+  )
+  /** 写按钮置灰提示（非超管只读时为空串，便于直接绑 :title） */
+  const superadminReadOnlyTip = computed(() =>
+    superadminReadOnly.value ? SUPERADMIN_READONLY_TIP : ''
+  )
+
+  /**
+   * 超管只读兜底守卫：按钮已置灰，此处拦截单测/脚本直调 handler 的写路径，
+   * 统一弹提示后静默返回，避免打到后端吃 403。
+   */
+  const blockSuperadminWrite = (): boolean => {
+    if (!superadminReadOnly.value) {
+      return false
+    }
+    ElMessage.warning(SUPERADMIN_READONLY_TIP)
+    return true
+  }
 
   const canEdit = computed(() => {
     if (isReadOnly.value) {
@@ -357,13 +390,18 @@ export function useStrategicTaskView(props: StrategicTaskViewProps) {
     return map
   })
 
-  const departmentNameIdMap = computed(() => {
-    const map = new Map<string, number>()
-    orgStore.departments.forEach(dept => {
-      map.set(dept.name, Number(dept.id))
-    })
-    return map
-  })
+  /**
+   * 部门名 → orgId 映射。
+   *
+   * <p>2026-12-10 缺陷修复：此前只以原始名 dept.name 作 key，而 resolveDepartmentIdByName
+   * 用 normalizeDepartmentName 的结果去查。org 41 在组织库中的名字是
+   * 「党委学工部 | 学生工作处」（带空格、带「|」），normalize 后规范名与原始名不一致
+   * → key 查不中 → 返回 null → 学院页签白名单 orgId+名称双校验失败 → 该部门被过滤，
+   * 下拉只剩 6 个。现改为原始名与按「|」拆出的每个别名都指向同一个 orgId
+   * （lib buildDepartmentNameIdMap，与单测共用）。别名在此直接拆分，不调用
+   * normalizeDepartmentName，避免与 departmentAliasNameMap 形成循环依赖。</p>
+   */
+  const departmentNameIdMap = computed(() => buildDepartmentNameIdMap(orgStore.departments))
 
   const resolveDepartmentIdByName = (departmentName?: string | null): number | null => {
     const normalized = normalizeDepartmentName(departmentName)
@@ -444,7 +482,18 @@ export function useStrategicTaskView(props: StrategicTaskViewProps) {
       return
     }
 
-    selectedDepartment.value = departments[0] ?? ''
+    // 2026-12-10（用户反馈）：超级管理员（admin 组织且非战略部本体）是全校只读视角，
+    // 默认选中部门应为「战略发展部」（全校口径）而不是部门列表第一个（党委办公室），
+    // 否则首屏落在某个无关部门上，需要手动切换才能看到全局。
+    if (isSuperadminReadOnlyViewer(authStore.user?.orgType, authStore.user?.orgId)) {
+      const strategicName = strategicDeptName.value
+      const matchedStrategic = strategicName
+        ? departments.find(dept => normalizeDepartmentName(dept) === strategicName)
+        : undefined
+      selectedDepartment.value = matchedStrategic ?? strategicName ?? departments[0] ?? ''
+    } else {
+      selectedDepartment.value = departments[0] ?? ''
+    }
     if (selectedDepartment.value) {
       persistSelectedDepartment(selectedDepartment.value)
     }
@@ -2843,6 +2892,9 @@ export function useStrategicTaskView(props: StrategicTaskViewProps) {
   }
 
   const confirmPlanApprovalSubmission = async () => {
+    if (blockSuperadminWrite()) {
+      return
+    }
     if (!ensurePlanCanDistribute()) {
       return
     }
@@ -3265,6 +3317,9 @@ export function useStrategicTaskView(props: StrategicTaskViewProps) {
   }
 
   const handleApproveCurrentIndicatorWorkflow = async () => {
+    if (blockSuperadminWrite()) {
+      return
+    }
     const indicator = currentIndicator.value
     const snapshot = currentIndicatorWorkflow.value
     if (!indicator || !snapshot?.currentTaskId) {
@@ -3298,6 +3353,9 @@ export function useStrategicTaskView(props: StrategicTaskViewProps) {
   }
 
   const handleRejectCurrentIndicatorWorkflow = async () => {
+    if (blockSuperadminWrite()) {
+      return
+    }
     const indicator = currentIndicator.value
     const snapshot = currentIndicatorWorkflow.value
     if (!indicator || !snapshot?.currentTaskId) {
@@ -4741,6 +4799,9 @@ export function useStrategicTaskView(props: StrategicTaskViewProps) {
    * 互斥锁（isMutationApprovalInFlight 只认 IN_REVIEW）与审批中心异动卡口径不受影响。
    */
   const handleCancelMutation = async () => {
+    if (blockSuperadminWrite()) {
+      return
+    }
     if (!hasReturnedMutationChain.value) {
       await cancelMutationDraft()
       return
@@ -4865,6 +4926,9 @@ export function useStrategicTaskView(props: StrategicTaskViewProps) {
   // 无本地草稿时点击走原样重发（resubmitReturnedMutationBatches），
   // 有草稿时维持既有攒改提交路径不变（含权重合计前置校验、互斥锁校验）。
   const submitMutationDraft = async () => {
+    if (blockSuperadminWrite()) {
+      return
+    }
     const drafts = mutationDrafts.value
     const taskDrafts = taskNameDrafts.value
     const pendingCreates = pendingCreatedIndicatorIds.value
@@ -5018,6 +5082,9 @@ export function useStrategicTaskView(props: StrategicTaskViewProps) {
 
   // 指标双击编辑
   const handleIndicatorDblClick = (row: StrategicIndicator, field: string) => {
+    if (blockSuperadminWrite()) {
+      return
+    }
     if (!canEdit.value) {
       return
     }
@@ -5068,6 +5135,10 @@ export function useStrategicTaskView(props: StrategicTaskViewProps) {
 
   // 保存指标编辑
   const saveIndicatorEdit = async (row: StrategicIndicator, field: string) => {
+    if (blockSuperadminWrite()) {
+      cancelIndicatorEdit()
+      return
+    }
     if (isSavingIndicatorEdit.value) {
       return
     }
@@ -5591,6 +5662,9 @@ export function useStrategicTaskView(props: StrategicTaskViewProps) {
   }
 
   const addNewRow = () => {
+    if (blockSuperadminWrite()) {
+      return
+    }
     // 2026-10-24 用户定案：计划审批中内容冻结，不能新增行（后端 createIndicator 同口径守卫）
     if (isCurrentPlanUnderApproval.value) {
       ElMessage.warning('计划正在审批中，暂不能新增：请等审批结束或先撤回本次审批')
@@ -5614,6 +5688,9 @@ export function useStrategicTaskView(props: StrategicTaskViewProps) {
 
   // 为指定任务新增指标（点击单元格右下角加号）
   const handleAddIndicatorToTask = (row: StrategicIndicator) => {
+    if (blockSuperadminWrite()) {
+      return
+    }
     // 2026-10-30 用户定案：异动审批在途时右下角「+」同样锁（与「新增行」同款守卫，防绕过按钮）
     if (isMutationApprovalInFlight.value) {
       ElMessage.warning('异动审批进行中，暂不能新增：等审批结束或先撤回/取消本次异动')
@@ -5641,6 +5718,9 @@ export function useStrategicTaskView(props: StrategicTaskViewProps) {
 
   // 保存新行
   const saveNewRow = async () => {
+    if (blockSuperadminWrite()) {
+      return
+    }
     // 2026-10-23 用户定案：二级学院 tab 的新增行 = 给该学院建子指标，
     // 必须挂到一个核心指标下（与「指标下发与管理」页的新增子指标同构）。
     // 走独立分支，复用同一个 createIndicator 契约（parentIndicatorId + ownerOrgId + targetOrgId）。
@@ -7784,6 +7864,9 @@ export function useStrategicTaskView(props: StrategicTaskViewProps) {
   }
 
   const confirmAssignment = () => {
+    if (blockSuperadminWrite()) {
+      return
+    }
     if (!assignmentTarget.value) {
       ElMessage.warning('请选择下发目标')
       return
@@ -8385,6 +8468,9 @@ export function useStrategicTaskView(props: StrategicTaskViewProps) {
 
   // 确认下发（支持单个和整体下发）
   const confirmDistribute = () => {
+    if (blockSuperadminWrite()) {
+      return
+    }
     if (!ensurePlanCanDistribute()) {
       return
     }
@@ -9042,6 +9128,9 @@ export function useStrategicTaskView(props: StrategicTaskViewProps) {
 
   // 删除单个指标
   const handleDeleteIndicator = (row: StrategicIndicator) => {
+    if (blockSuperadminWrite()) {
+      return
+    }
     // 2026-11-14（新增行不落库）：内存草稿行（学院页签新增、尚未落库）——
     // 行内删除 = 直接从内存移除，不进确认框后的任何后端删除路径
     // （草稿行没有数据库 id，store.deleteIndicator 会打到不存在的实体上）。
@@ -9318,6 +9407,9 @@ export function useStrategicTaskView(props: StrategicTaskViewProps) {
     canEdit,
     canEditIndicators,
     canWriteStrategicTask,
+    // 2026-12-09：超级管理员组织只读查看者（写按钮置灰 + tooltip）
+    superadminReadOnly,
+    superadminReadOnlyTip,
     isStrategicDeptLogin,
     // 2026-11-05（issue #96 · 1.3）：学院下发操作区需要下发方（战略发展部）的 id 与名称
     strategicDeptOrgId,

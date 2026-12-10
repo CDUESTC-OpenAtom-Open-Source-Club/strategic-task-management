@@ -71,6 +71,10 @@ import {
   STRATEGIC_DEPT_ROLE
 } from '@/5-shared/lib/permissions/strategyDispatchAccess'
 import {
+  isSuperadminReadOnlyViewer,
+  SUPERADMIN_READONLY_TIP
+} from '@/5-shared/lib/permissions/strategicOrgAccess'
+import {
   GLOBAL_DATA_REFRESH_REQUEST_EVENT,
   requestGlobalDataRefresh,
   shouldRefreshForDomains,
@@ -387,6 +391,30 @@ export function useIndicatorDistributeView(props: IndicatorDistributeViewProps) 
 
   /** 本页撤回权限：战略部 + 职能部门（职能部门历史上发起的在审计划要能撤回） */
   const canWithdrawDistribution = computed(() => canWithdrawDistributionPlan(loginRole.value))
+
+  /**
+   * 超级管理员组织「只读查看者」（2026-12-09 用户定案）。
+   *
+   * 超级管理员组织（orgType=admin 且 orgId !== 35）的账号在本页只读：
+   * 新增子指标/导入/复制/下发提交/审批等写入口统一置灰 + tooltip，
+   * 避免点击后才被后端 @PreAuthorize 以 403 拒绝。orgId=35（战略发展部）不受影响；
+   * 导出/下载/查看审批等读操作保持可点。
+   */
+  const superadminReadOnly = computed(() =>
+    isSuperadminReadOnlyViewer(authStore.user?.orgType, authStore.user?.orgId)
+  )
+  /** 写按钮置灰提示（非超管只读时为空串，便于直接绑 :title） */
+  const superadminReadOnlyTip = computed(() =>
+    superadminReadOnly.value ? SUPERADMIN_READONLY_TIP : ''
+  )
+  /** 超管只读兜底守卫：拦截直调 handler 的写路径，弹提示后返回 true */
+  const blockSuperadminWrite = (): boolean => {
+    if (!superadminReadOnly.value) {
+      return false
+    }
+    ElMessage.warning(SUPERADMIN_READONLY_TIP)
+    return true
+  }
 
   /**
    * 下发方（归属部门）口径：战略部登录时恒为「战略发展部」——
@@ -1944,6 +1972,9 @@ export function useIndicatorDistributeView(props: IndicatorDistributeViewProps) 
   }
 
   const confirmDepartmentPlanApprovalSubmission = async () => {
+    if (blockSuperadminWrite()) {
+      return
+    }
     const planId = Number(currentActiveCollegePlan.value?.id ?? NaN)
     if (!Number.isFinite(planId) || planId <= 0) {
       ElMessage.warning('当前计划不存在，无法发起审批')
@@ -2870,6 +2901,9 @@ export function useIndicatorDistributeView(props: IndicatorDistributeViewProps) 
 
   // 打开添加指标表单
   const openAddIndicatorForm = () => {
+    if (blockSuperadminWrite()) {
+      return
+    }
     // 2026-11-05：改造后新增子指标是战略部的操作，职能部门在本页只读
     if (!canWriteDistribution.value) {
       ElMessage.warning('学院指标下发由战略发展部统一发起；如需调整请通过异动审批流程')
@@ -2917,6 +2951,9 @@ export function useIndicatorDistributeView(props: IndicatorDistributeViewProps) 
   }
 
   const openCopyIndicatorsDialog = () => {
+    if (blockSuperadminWrite()) {
+      return
+    }
     if (!selectedCollege.value) {
       ElMessage.warning('请先选择学院')
       return
@@ -2997,6 +3034,9 @@ export function useIndicatorDistributeView(props: IndicatorDistributeViewProps) 
 
   // 保存新增指标（状态为草稿）- 立即调用后端API创建
   const saveNewIndicator = async () => {
+    if (blockSuperadminWrite()) {
+      return
+    }
     // 2026-11-05：新增子指标是战略部的操作，职能部门在本页只读（兜底，防止绕过 UI 闸门）
     if (!canWriteDistribution.value) {
       ElMessage.warning('学院指标下发由战略发展部统一发起；如需调整请通过异动审批流程')
@@ -3136,6 +3176,9 @@ export function useIndicatorDistributeView(props: IndicatorDistributeViewProps) 
   }
 
   const copyIndicatorsFromCollege = async () => {
+    if (blockSuperadminWrite()) {
+      return
+    }
     const targetCollege = selectedCollege.value
     const sourceCollege = copySourceCollege.value
 
@@ -3316,6 +3359,9 @@ export function useIndicatorDistributeView(props: IndicatorDistributeViewProps) 
 
   // 验证并保存新增子指标（点击外部时调用）
   const validateAndSaveNewChild = (parentId: string, childId: string) => {
+    if (blockSuperadminWrite()) {
+      return
+    }
     const children = newChildIndicators[parentId]
     if (!children) {
       return
@@ -3353,6 +3399,9 @@ export function useIndicatorDistributeView(props: IndicatorDistributeViewProps) 
 
   // 添加新的子指标行
   const _addNewChildRow = (parentIndicatorId: string) => {
+    if (blockSuperadminWrite()) {
+      return
+    }
     if (!canEditChild.value) {
       ElMessage.warning('您没有权限添加子指标')
       return
@@ -3407,6 +3456,9 @@ export function useIndicatorDistributeView(props: IndicatorDistributeViewProps) 
 
   // 删除已有子指标
   const removeChildIndicator = async (child: StrategicIndicator) => {
+    if (blockSuperadminWrite()) {
+      return
+    }
     if (deletingChildId.value === String(child.id)) {
       return
     }
@@ -3755,6 +3807,10 @@ export function useIndicatorDistributeView(props: IndicatorDistributeViewProps) 
 
   // 保存子指标编辑
   const saveChildEdit = async (child: StrategicIndicator, field: string) => {
+    if (blockSuperadminWrite()) {
+      cancelChildEdit()
+      return
+    }
     if (editingChildId.value === null) {
       return
     }
@@ -3958,6 +4014,9 @@ export function useIndicatorDistributeView(props: IndicatorDistributeViewProps) 
   // 计划级 withdrawPlan / 指标级 batch-withdraw 的既有业务逻辑均未改动，仅换本页
   // 按钮调用的端点。
   const handleBatchWithdraw = async (college: string) => {
+    if (blockSuperadminWrite()) {
+      return
+    }
     // 2026-11-05：撤回是本页唯一对职能部门开放的写操作（职能部门历史上发起的在审计划要能撤回）
     if (!canWithdrawDistribution.value) {
       ElMessage.warning('当前登录身份不能执行撤回')
@@ -4015,6 +4074,9 @@ export function useIndicatorDistributeView(props: IndicatorDistributeViewProps) 
 
   // 下发：针对学院下所有草稿状态的子指标
   const handleBatchDistribute = async (college: string) => {
+    if (blockSuperadminWrite()) {
+      return
+    }
     if (isBatchDistributing.value) {
       return
     }
@@ -4171,6 +4233,9 @@ export function useIndicatorDistributeView(props: IndicatorDistributeViewProps) 
    * 后端 assertXXX 守卫不动，本改动纯前端 UX 层。
    */
   const handleDistributionSubmitGate = (college: string) => {
+    if (blockSuperadminWrite()) {
+      return
+    }
     const reason = distributionSubmitButtonStableDisabledReason.value
     if (reason) {
       ElMessage.warning(reason)
@@ -4889,6 +4954,9 @@ export function useIndicatorDistributeView(props: IndicatorDistributeViewProps) 
     child: StrategicIndicator,
     selectedSeverity: Exclude<ManualAlertSeverity, null> | ''
   ) => {
+    if (blockSuperadminWrite()) {
+      return
+    }
     // '' 表示未评定，存储时落库为 null（与战略任务管理页同一套口径）
     const severity: ManualAlertSeverity = selectedSeverity === '' ? null : selectedSeverity
     const previousSeverity = childManualAlertLevels.value[String(child.id)] ?? null
@@ -4975,6 +5043,9 @@ export function useIndicatorDistributeView(props: IndicatorDistributeViewProps) 
   const currentDetailId = computed(() => currentDetailIndicator.value?.id ?? null)
 
   return {
+    // 2026-12-09：超级管理员组织只读查看者（写按钮置灰 + tooltip）
+    superadminReadOnly,
+    superadminReadOnlyTip,
     _addNewChildRow,
     _canAddIndicator,
     _distributeNewChildren,
