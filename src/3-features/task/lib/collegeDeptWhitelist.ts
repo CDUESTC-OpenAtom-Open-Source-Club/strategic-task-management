@@ -29,10 +29,24 @@ export const COLLEGE_DEPT_DROPDOWN_WHITELIST: readonly CollegeDeptWhitelistEntry
 ]
 
 /**
+ * 把「|」分隔的部门名拆成别名集合（各段 trim、去空）。
+ *
+ * <p>2026-12-10 缺陷修复：组织库里 org 41 的真实名称是「党委学工部 | 学生工作处」
+ * （「|」两侧带空格），白名单条目写的是「党委学工部|学生工作处」。此前只对白名单侧
+ * 拆别名、对传入名做整串精确比较，空格差异导致整串不等、别名也不等 → 该部门被
+ * 白名单拦掉。现两侧都拆别名、按别名集合比较，不再受空格与书写形态影响。</p>
+ */
+const splitDeptAliases = (name: string): string[] =>
+  String(name ?? '')
+    .split('|')
+    .map(part => part.trim())
+    .filter(Boolean)
+
+/**
  * 判断「组织 ID + 归一化部门名」是否命中学院页签下拉白名单。
  *
- * <p>双校验：orgId 与白名单条目一致 <b>且</b> 名称与该条目的任一别名（按「|」拆分）
- * 精确相等。orgId 解析失败（null/NaN）一律不放行。</p>
+ * <p>双校验：orgId 与白名单条目一致 <b>且</b> 名称与该条目的别名集合有交集。
+ * orgId 解析失败（null/NaN）一律不放行。</p>
  *
  * @param orgId 组织库解析出的组织 ID（resolveDepartmentIdByName 的结果，可空）
  * @param canonicalName normalizeDepartmentName 归一化后的部门规范名
@@ -46,15 +60,13 @@ export const isCollegeDeptWhitelisted = (
     return false
   }
   const numericOrgId = Number(orgId)
+  const incomingAliases = splitDeptAliases(normalized)
   return COLLEGE_DEPT_DROPDOWN_WHITELIST.some(entry => {
     if (entry.orgId !== numericOrgId) {
       return false
     }
-    const aliases = entry.name
-      .split('|')
-      .map(part => part.trim())
-      .filter(Boolean)
-    // 整串命中（组织名本身就带「|」的形态）或任一别名命中都放行
-    return normalized === entry.name || aliases.some(part => part === normalized)
+    const entryAliases = splitDeptAliases(entry.name)
+    // 整串命中（无「|」的单名部门）或任一别名命中都放行
+    return normalized === entry.name || entryAliases.some(part => incomingAliases.includes(part))
   })
 }

@@ -94,6 +94,7 @@ import {
   type CollegeReportScopePlanLike
 } from '@/features/task/lib/collegeReportScope'
 import { isCollegeDeptWhitelisted } from '@/features/task/lib/collegeDeptWhitelist'
+import { buildDepartmentNameIdMap } from '@/features/task/lib/departmentNameIdMap'
 import { ApprovalProgressDrawer } from '@/features/approval'
 import { notifyApprovalStateRefresh } from '@/features/approval/lib'
 import { useApprovalRouteAutopen } from '@/features/approval/lib'
@@ -357,13 +358,18 @@ export function useStrategicTaskView(props: StrategicTaskViewProps) {
     return map
   })
 
-  const departmentNameIdMap = computed(() => {
-    const map = new Map<string, number>()
-    orgStore.departments.forEach(dept => {
-      map.set(dept.name, Number(dept.id))
-    })
-    return map
-  })
+  /**
+   * 部门名 → orgId 映射。
+   *
+   * <p>2026-12-10 缺陷修复：此前只以原始名 dept.name 作 key，而 resolveDepartmentIdByName
+   * 用 normalizeDepartmentName 的结果去查。org 41 在组织库中的名字是
+   * 「党委学工部 | 学生工作处」（带空格、带「|」），normalize 后规范名与原始名不一致
+   * → key 查不中 → 返回 null → 学院页签白名单 orgId+名称双校验失败 → 该部门被过滤，
+   * 下拉只剩 6 个。现改为原始名与按「|」拆出的每个别名都指向同一个 orgId
+   * （lib buildDepartmentNameIdMap，与单测共用）。别名在此直接拆分，不调用
+   * normalizeDepartmentName，避免与 departmentAliasNameMap 形成循环依赖。</p>
+   */
+  const departmentNameIdMap = computed(() => buildDepartmentNameIdMap(orgStore.departments))
 
   const resolveDepartmentIdByName = (departmentName?: string | null): number | null => {
     const normalized = normalizeDepartmentName(departmentName)
