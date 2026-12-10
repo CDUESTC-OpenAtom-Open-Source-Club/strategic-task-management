@@ -76,15 +76,6 @@ const routes: RouteRecordRaw[] = [
     meta: { requiresAuth: false, title: '找回密码 - 战略指标管理系统' }
   },
   {
-    // SISM 批次3a：强制改密页（独立于主布局，不挂守卫放行逻辑）。
-    // 登录响应 forcePasswordChange=true 时由登录页携带一次性 changePasswordToken 跳入；
-    // requiresAuth=false，无正常 token 的用户访问业务路由仍按未登录处理（守卫现状不变）。
-    path: '/force-change-password',
-    name: 'ForceChangePassword',
-    component: () => import('@/features/auth/ui/ForceChangePassword.vue'),
-    meta: { requiresAuth: false, title: '修改登录密码 - 战略指标管理系统' }
-  },
-  {
     path: '/403',
     name: 'Forbidden',
     component: () => import('@/shared/ui/error/ForbiddenView.vue'),
