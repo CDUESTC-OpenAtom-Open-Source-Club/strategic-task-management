@@ -192,6 +192,9 @@ const {
   isCurrentPlanUnderApproval,
   canEditIndicators,
   canWriteStrategicTask,
+  // 2026-12-09：超级管理员组织只读查看者（写按钮置灰 + tooltip）
+  superadminReadOnly,
+  superadminReadOnlyTip,
   canWithdrawPlan,
   cancelAdd,
   cancelEdit,
@@ -929,6 +932,11 @@ const handleWithdrawCollegeDispatch = async () => {
 }
 
 const handleDistributeOrWithdrawClick = async () => {
+  // 2026-12-09：超级管理员组织只读查看者——按钮已置灰，这里兜底拦直调
+  if (superadminReadOnly?.value) {
+    ElMessage.warning(superadminReadOnlyTip?.value ?? '')
+    return
+  }
   if (activeTaskTabName.value !== 'college') {
     handleDistributeOrWithdraw()
     return
@@ -2001,6 +2009,11 @@ const currentStrategicImportCycleId = computed(() => {
 })
 
 const openStrategicImportDialog = () => {
+  // 2026-12-09：超级管理员组织只读查看者——导入属写入口，置灰外再兜一道
+  if (superadminReadOnly?.value) {
+    ElMessage.warning(superadminReadOnlyTip?.value ?? '')
+    return
+  }
   // 2026-11-08（单层下发）：页签分流。
   // 二级学院页签的「导入」= 战略部直接把学院指标下发给当前所选学院（distribution 类型），
   // 不再经过「职能部门核心指标」这一层，因此既不校验职能部门计划，也不要求父级锚点。
@@ -2114,6 +2127,11 @@ const collegeAllImportReady = computed(() => collegeAllImportDisabledReason.valu
  */
 const openStrategicAllImportDialog = () => {
   if (activeTaskTabName.value !== 'college') {
+    return
+  }
+  // 2026-12-09：超级管理员组织只读查看者——全部导入属写入口，置灰外再兜一道
+  if (superadminReadOnly?.value) {
+    ElMessage.warning(superadminReadOnlyTip?.value ?? '')
     return
   }
   const reason = collegeAllImportDisabledReason.value
@@ -2305,8 +2323,14 @@ const handleStrategicAllImportCommitted = async (
             type="primary"
             size="small"
             :icon="Upload"
-            :disabled="!collegeAllImportReady"
-            :title="collegeAllImportReady ? '' : collegeAllImportDisabledReason"
+            :disabled="!collegeAllImportReady || superadminReadOnly"
+            :title="
+              superadminReadOnly
+                ? superadminReadOnlyTip
+                : collegeAllImportReady
+                  ? ''
+                  : collegeAllImportDisabledReason
+            "
             @click="openStrategicAllImportDialog"
           >
             全部导入
@@ -2372,6 +2396,7 @@ const handleStrategicAllImportCommitted = async (
             size="small"
             :disabled="
               !canEdit ||
+              superadminReadOnly ||
               isCurrentPlanUnderApproval ||
               (activeTaskTabName === 'college'
                 ? isCollegeLineMutationApprovalInFlight
@@ -2380,21 +2405,23 @@ const handleStrategicAllImportCommitted = async (
               (activeTaskTabName === 'college' && (!selectedCollege || !collegeDispatchDeptFilter))
             "
             :title="
-              !canEdit
-                ? '当前角色仅可查看，填报人才能新增'
-                : isCurrentPlanUnderApproval
-                  ? '当前计划的上报/异动审批进行中，暂不能新增：请等审批结束或先撤回本次审批'
-                  : activeTaskTabName === 'college' && isCollegeLineMutationApprovalInFlight
-                    ? '当前归口这条线的异动审批进行中，暂不能新增：等审批结束或先撤回/取消本次异动'
-                    : activeTaskTabName !== 'college' && isMutationApprovalInFlight
-                      ? '异动审批进行中，暂不能新增：等审批结束或先撤回/取消本次异动'
-                      : activeTaskTabName === 'college' && collegeTabPlanNotDistributed
-                        ? '该学院×部门的计划未下发，暂不能新增：异动的前提是计划已下发（DISTRIBUTED）'
-                        : activeTaskTabName === 'college' && !selectedCollege
-                          ? '请先在左侧选择学院'
-                          : activeTaskTabName === 'college' && !collegeDispatchDeptFilter
-                            ? '请先选择职能部门'
-                            : ''
+              superadminReadOnly
+                ? superadminReadOnlyTip
+                : !canEdit
+                  ? '当前角色仅可查看，填报人才能新增'
+                  : isCurrentPlanUnderApproval
+                    ? '当前计划的上报/异动审批进行中，暂不能新增：请等审批结束或先撤回本次审批'
+                    : activeTaskTabName === 'college' && isCollegeLineMutationApprovalInFlight
+                      ? '当前归口这条线的异动审批进行中，暂不能新增：等审批结束或先撤回/取消本次异动'
+                      : activeTaskTabName !== 'college' && isMutationApprovalInFlight
+                        ? '异动审批进行中，暂不能新增：等审批结束或先撤回/取消本次异动'
+                        : activeTaskTabName === 'college' && collegeTabPlanNotDistributed
+                          ? '该学院×部门的计划未下发，暂不能新增：异动的前提是计划已下发（DISTRIBUTED）'
+                          : activeTaskTabName === 'college' && !selectedCollege
+                            ? '请先在左侧选择学院'
+                            : activeTaskTabName === 'college' && !collegeDispatchDeptFilter
+                              ? '请先选择职能部门'
+                              : ''
             "
             @click.stop="handleAddNewRow"
           >
@@ -2431,19 +2458,22 @@ const handleStrategicAllImportCommitted = async (
             size="small"
             :loading="activeTaskTabName === 'college' ? collegeDispatchSubmitting : undefined"
             :disabled="
-              activeTaskTabName === 'college'
+              superadminReadOnly ||
+              (activeTaskTabName === 'college'
                 ? Boolean(collegeTabDistributeDisabledReason) ||
                   collegeDispatchSubmitting ||
                   collegeTabDistributePhaseDisabled ||
                   collegeTabWithdrawLocked
-                : distributeButtonDisabled
+                : distributeButtonDisabled)
             "
             :title="
-              activeTaskTabName === 'college'
-                ? collegeTabDistributeDisabledReason ||
-                  (collegeTabDistributePhaseDisabled ? '当前状态不可操作' : '') ||
-                  (collegeTabWithdrawLocked ? '当前审批进度不支持撤回' : '')
-                : distributeButtonDisabledReason
+              superadminReadOnly
+                ? superadminReadOnlyTip
+                : activeTaskTabName === 'college'
+                  ? collegeTabDistributeDisabledReason ||
+                    (collegeTabDistributePhaseDisabled ? '当前状态不可操作' : '') ||
+                    (collegeTabWithdrawLocked ? '当前审批进度不支持撤回' : '')
+                  : distributeButtonDisabledReason
             "
             @click.stop="handleDistributeOrWithdrawClick"
           >
@@ -2523,15 +2553,18 @@ const handleStrategicAllImportCommitted = async (
             size="small"
             :icon="Upload"
             :disabled="
+              superadminReadOnly ||
               !canWriteStrategicTask ||
               (activeTaskTabName === 'college' && collegeTabImportDisabledReason !== '')
             "
             :title="
-              !canWriteStrategicTask
-                ? '当前角色仅可查看，不能导入指标'
-                : activeTaskTabName === 'college' && collegeTabImportDisabledReason
-                  ? collegeTabImportDisabledReason
-                  : ''
+              superadminReadOnly
+                ? superadminReadOnlyTip
+                : !canWriteStrategicTask
+                  ? '当前角色仅可查看，不能导入指标'
+                  : activeTaskTabName === 'college' && collegeTabImportDisabledReason
+                    ? collegeTabImportDisabledReason
+                    : ''
             "
             @click="openStrategicImportDialog"
           >
@@ -2546,15 +2579,15 @@ const handleStrategicAllImportCommitted = async (
                :disabled 与 tooltip 仅保留在审互斥口径（上报在审/异动在审） -->
           <template v-if="canEdit && (hasMutationDraft || hasReturnedMutationChain)">
             <el-tooltip
-              :disabled="!mutationSubmitBlocked"
-              :content="mutationSubmitBlockedReason"
+              :disabled="!mutationSubmitBlocked && !superadminReadOnly"
+              :content="superadminReadOnly ? superadminReadOnlyTip : mutationSubmitBlockedReason"
               placement="top"
             >
               <span>
                 <el-button
                   size="small"
                   type="warning"
-                  :disabled="mutationSubmitBlocked"
+                  :disabled="mutationSubmitBlocked || superadminReadOnly"
                   :loading="mutationApiLoading"
                   @click="submitMutationDraft"
                 >
@@ -2574,7 +2607,11 @@ const handleStrategicAllImportCommitted = async (
             content="点「取消异动」终结该批审批链：整链置为『已取消』并归入审批中心「审批历史」，此后该批不可再重新发起"
             placement="top"
           >
-            <el-button size="small" :disabled="mutationApiLoading" @click="handleCancelMutation">
+            <el-button
+              size="small"
+              :disabled="mutationApiLoading || superadminReadOnly"
+              @click="handleCancelMutation"
+            >
               取消异动
             </el-button>
           </el-tooltip>
@@ -2826,12 +2863,19 @@ const handleStrategicAllImportCommitted = async (
                         <div
                           v-if="!isReadOnly"
                           class="add-indicator-trigger"
-                          :class="{ 'add-indicator-trigger--locked': isMutationApprovalInFlight }"
-                          :aria-disabled="isMutationApprovalInFlight ? 'true' : undefined"
+                          :class="{
+                            'add-indicator-trigger--locked':
+                              isMutationApprovalInFlight || superadminReadOnly
+                          }"
+                          :aria-disabled="
+                            isMutationApprovalInFlight || superadminReadOnly ? 'true' : undefined
+                          "
                           :title="
-                            isMutationApprovalInFlight
-                              ? '异动审批进行中，暂不能新增：等审批结束或先撤回/取消本次异动'
-                              : ''
+                            superadminReadOnly
+                              ? superadminReadOnlyTip
+                              : isMutationApprovalInFlight
+                                ? '异动审批进行中，暂不能新增：等审批结束或先撤回/取消本次异动'
+                                : ''
                           "
                           @click="handleAddIndicatorToTask(row)"
                         >
@@ -3045,6 +3089,8 @@ const handleStrategicAllImportCommitted = async (
                           link
                           type="danger"
                           size="small"
+                          :disabled="superadminReadOnly"
+                          :title="superadminReadOnly ? superadminReadOnlyTip : ''"
                           @click="handleDeleteIndicator(row)"
                           >删除</el-button
                         >
@@ -3141,6 +3187,8 @@ const handleStrategicAllImportCommitted = async (
                         v-if="canDeleteIndicator(currentIndicator)"
                         type="danger"
                         size="small"
+                        :disabled="superadminReadOnly"
+                        :title="superadminReadOnly ? superadminReadOnlyTip : ''"
                         @click="handleDeleteIndicator(currentIndicator)"
                       >
                         <el-icon><Delete /></el-icon>
@@ -3256,6 +3304,8 @@ const handleStrategicAllImportCommitted = async (
                             <el-button
                               size="small"
                               type="success"
+                              :disabled="superadminReadOnly"
+                              :title="superadminReadOnly ? superadminReadOnlyTip : ''"
                               @click="handleApproveCurrentIndicatorWorkflow"
                             >
                               审批通过
@@ -3264,6 +3314,8 @@ const handleStrategicAllImportCommitted = async (
                               size="small"
                               type="danger"
                               plain
+                              :disabled="superadminReadOnly"
+                              :title="superadminReadOnly ? superadminReadOnlyTip : ''"
                               @click="handleRejectCurrentIndicatorWorkflow"
                             >
                               审批驳回
@@ -3289,11 +3341,13 @@ const handleStrategicAllImportCommitted = async (
                     <el-button
                       v-if="!isReadOnly"
                       type="primary"
-                      :disabled="isMutationApprovalInFlight"
+                      :disabled="isMutationApprovalInFlight || superadminReadOnly"
                       :title="
-                        isMutationApprovalInFlight
-                          ? '异动审批进行中，暂不能新增：等审批结束或先撤回/取消本次异动'
-                          : ''
+                        superadminReadOnly
+                          ? superadminReadOnlyTip
+                          : isMutationApprovalInFlight
+                            ? '异动审批进行中，暂不能新增：等审批结束或先撤回/取消本次异动'
+                            : ''
                       "
                       @click="addNewRow"
                     >
@@ -3394,7 +3448,13 @@ const handleStrategicAllImportCommitted = async (
                 </el-form>
               </div>
               <div class="add-form-actions">
-                <el-button type="primary" @click="saveNewRow">保存</el-button>
+                <el-button
+                  type="primary"
+                  :disabled="superadminReadOnly"
+                  :title="superadminReadOnly ? superadminReadOnlyTip : ''"
+                  @click="saveNewRow"
+                  >保存</el-button
+                >
                 <el-button @click="cancelAdd">取消</el-button>
               </div>
             </div>
@@ -3729,6 +3789,8 @@ const handleStrategicAllImportCommitted = async (
                         link
                         type="danger"
                         size="small"
+                        :disabled="superadminReadOnly"
+                        :title="superadminReadOnly ? superadminReadOnlyTip : ''"
                         @click="handleDeleteIndicator(row)"
                         >删除</el-button
                       >
@@ -3870,7 +3932,13 @@ const handleStrategicAllImportCommitted = async (
                   </el-form>
                 </div>
                 <div class="add-form-actions">
-                  <el-button type="primary" @click="saveNewRow">保存</el-button>
+                  <el-button
+                    type="primary"
+                    :disabled="superadminReadOnly"
+                    :title="superadminReadOnly ? superadminReadOnlyTip : ''"
+                    @click="saveNewRow"
+                    >保存</el-button
+                  >
                   <el-button @click="cancelAdd">取消</el-button>
                 </div>
               </div>
@@ -3959,7 +4027,8 @@ const handleStrategicAllImportCommitted = async (
         <el-button @click="handleCancelAssignment"> 取消 </el-button>
         <el-button
           type="primary"
-          :disabled="assignmentMethod === 'college' && !assignmentTarget"
+          :disabled="(assignmentMethod === 'college' && !assignmentTarget) || superadminReadOnly"
+          :title="superadminReadOnly ? superadminReadOnlyTip : ''"
           @click="confirmAssignment"
         >
           确认下发
@@ -4102,7 +4171,13 @@ const handleStrategicAllImportCommitted = async (
       </div>
       <template #footer>
         <el-button @click="closeDistributeDialog">取消</el-button>
-        <el-button type="primary" @click="confirmDistribute">确认下发</el-button>
+        <el-button
+          type="primary"
+          :disabled="superadminReadOnly"
+          :title="superadminReadOnly ? superadminReadOnlyTip : ''"
+          @click="confirmDistribute"
+          >确认下发</el-button
+        >
       </template>
     </el-dialog>
 
@@ -4277,7 +4352,13 @@ const handleStrategicAllImportCommitted = async (
         <el-button
           type="primary"
           :loading="approvalSubmitting"
-          :disabled="approvalPreviewLoading || !hasApprovalPreview || departmentTotalWeight !== 100"
+          :disabled="
+            approvalPreviewLoading ||
+            !hasApprovalPreview ||
+            departmentTotalWeight !== 100 ||
+            superadminReadOnly
+          "
+          :title="superadminReadOnly ? superadminReadOnlyTip : ''"
           @click="confirmPlanApprovalSubmission"
         >
           确认发起审批

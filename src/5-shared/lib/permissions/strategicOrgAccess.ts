@@ -49,6 +49,22 @@ export function isStrategicOrgAccount(
 }
 
 /**
+ * 超级管理员组织「只读查看者」判定。
+ *
+ * 超级管理员组织（orgType=admin 且 orgId !== 35）的账号仅拥有只读视角：
+ * 各页写按钮（新增/编辑/删除/下发/审批/填报/提交/撤回）统一置灰，
+ * 避免点击后才被后端 @PreAuthorize 以 403 拒绝。orgId=35（战略发展部）
+ * 不受影响，维持既有可写行为。导出/下载/查看审批等读操作不受本判定约束。
+ */
+export const isSuperadminReadOnlyViewer = (
+  orgType?: string | null,
+  orgId?: number | string | null
+): boolean => String(orgType ?? '').toLowerCase() === 'admin' && Number(orgId) !== 35
+
+/** 超级管理员只读视角的置灰提示文案（各视图写按钮统一使用） */
+export const SUPERADMIN_READONLY_TIP = '超级管理员为只读视角，无法操作'
+
+/**
  * 导航/路由层登录身份（唯一归一入口）。
  *
  * 战略发展部组织的账号（无论角色码解析结果如何，含解析失败为 null）按

@@ -133,6 +133,10 @@ import {
   PROGRESS_APPROVAL_STATUS_VALUES,
   type ProgressApprovalStatusValue
 } from '@/shared/config/validationRules'
+import {
+  isSuperadminReadOnlyViewer,
+  SUPERADMIN_READONLY_TIP
+} from '@/5-shared/lib/permissions/strategicOrgAccess'
 
 interface PersistedIndicatorDraft {
   indicatorId: string
@@ -1079,6 +1083,29 @@ export function useIndicatorListView(props: IndicatorListViewProps) {
   const canEdit = computed(() => {
     return isReporter.value && isStrategicDept.value && !timeContext.isReadOnly && isPlanDraft.value
   })
+
+  /**
+   * 超级管理员组织「只读查看者」（2026-12-09 用户定案）。
+   *
+   * 超级管理员组织（orgType=admin 且 orgId !== 35）的账号在本页只读：
+   * 新增行/填报提交/撤回/删除等写入口统一置灰 + tooltip，避免点击后吃 403。
+   * orgId=35（战略发展部）不受影响；导出/下载/查看审批/详情保持可点。
+   */
+  const superadminReadOnly = computed(() =>
+    isSuperadminReadOnlyViewer(authStore.user?.orgType, authStore.user?.orgId)
+  )
+  /** 写按钮置灰提示（非超管只读时为空串，便于直接绑 :title） */
+  const superadminReadOnlyTip = computed(() =>
+    superadminReadOnly.value ? SUPERADMIN_READONLY_TIP : ''
+  )
+  /** 超管只读兜底守卫：拦截直调 handler 的写路径，弹提示后返回 true */
+  const blockSuperadminWrite = (): boolean => {
+    if (!superadminReadOnly.value) {
+      return false
+    }
+    ElMessage.warning(SUPERADMIN_READONLY_TIP)
+    return true
+  }
 
   const showOwnerDeptDetail = computed(() => isSecondaryCollege.value)
 
@@ -3903,6 +3930,9 @@ export function useIndicatorListView(props: IndicatorListViewProps) {
 
   // 按任务组批量提交（职能部门/二级学院专用）
   const _handleBatchFillByTask = (group: { taskContent: string; rows: StrategicIndicator[] }) => {
+    if (blockSuperadminWrite()) {
+      return
+    }
     // 找出所有待提交（draft）或已驳回（rejected）的指标
     // @requirement 2.6 - 使用安全的状态检查，处理无效枚举值
     const pendingRows = group.rows.filter(r => isApprovalStatus(r, ['DRAFT', 'REJECTED']))
@@ -3963,6 +3993,9 @@ export function useIndicatorListView(props: IndicatorListViewProps) {
 
   // 按任务组批量撤回（职能部门/二级学院专用）
   const _handleBatchRevokeByTask = (group: { taskContent: string; rows: StrategicIndicator[] }) => {
+    if (blockSuperadminWrite()) {
+      return
+    }
     // 找出所有待审批（pending）的指标
     // @requirement 2.6 - 使用安全的状态检查，处理无效枚举值
     const pendingRows = group.rows.filter(r => isApprovalStatus(r, 'PENDING'))
@@ -4010,6 +4043,9 @@ export function useIndicatorListView(props: IndicatorListViewProps) {
 
   // 全局批量提交（职能部门/二级学院专用）
   const _handleBatchSubmitAll = () => {
+    if (blockSuperadminWrite()) {
+      return
+    }
     // 找出所有待提交（draft）或已驳回（rejected）的指标
     // @requirement 2.6 - 使用安全的状态检查，处理无效枚举值
     const pendingRows = indicators.value.filter(r => isApprovalStatus(r, ['DRAFT', 'REJECTED']))
@@ -4149,6 +4185,9 @@ export function useIndicatorListView(props: IndicatorListViewProps) {
 
   // 指标双击编辑
   const handleIndicatorDblClick = (row: StrategicIndicator, field: string) => {
+    if (blockSuperadminWrite()) {
+      return
+    }
     if (!canEdit.value) {
       return
     }
@@ -4169,6 +4208,10 @@ export function useIndicatorListView(props: IndicatorListViewProps) {
   }
 
   const saveIndicatorEdit = (row: StrategicIndicator, field: string) => {
+    if (blockSuperadminWrite()) {
+      cancelIndicatorEdit()
+      return
+    }
     if (editingIndicatorId.value === null) {
       return
     }
@@ -4203,6 +4246,9 @@ export function useIndicatorListView(props: IndicatorListViewProps) {
 
   // 方法
   const addNewRow = () => {
+    if (blockSuperadminWrite()) {
+      return
+    }
     isAddingOrEditing.value = true
   }
 
@@ -4225,6 +4271,9 @@ export function useIndicatorListView(props: IndicatorListViewProps) {
   }
 
   const saveNewRow = () => {
+    if (blockSuperadminWrite()) {
+      return
+    }
     if (!newRow.value.taskContent) {
       ElMessage.warning('请先选择所属战略任务')
       return
@@ -4328,6 +4377,9 @@ export function useIndicatorListView(props: IndicatorListViewProps) {
 
   // 任务下发相关方法
   const _confirmAssignment = () => {
+    if (blockSuperadminWrite()) {
+      return
+    }
     if (!assignmentTarget.value) {
       ElMessage.warning('请选择下发目标')
       return
@@ -4353,6 +4405,9 @@ export function useIndicatorListView(props: IndicatorListViewProps) {
 
   // 批量分解到职能部门（战略发展部专用）
   const _batchDistributeToDepartments = () => {
+    if (blockSuperadminWrite()) {
+      return
+    }
     const departments = ['教务处', '科研处', '人事处']
     const indicatorNames = selectedIndicators.value.map(ind => ind.name).join('、')
 
@@ -4384,6 +4439,9 @@ export function useIndicatorListView(props: IndicatorListViewProps) {
 
   // 删除指标
   const handleDeleteIndicator = (row: StrategicIndicator) => {
+    if (blockSuperadminWrite()) {
+      return
+    }
     ElMessageBox.confirm(`确定要删除指标 "${row.name}" 吗？删除后无法恢复。`, '删除确认', {
       confirmButtonText: '确定删除',
       cancelButtonText: '取消',
@@ -4408,6 +4466,9 @@ export function useIndicatorListView(props: IndicatorListViewProps) {
    * 这是一个需要审批的操作：DISTRIBUTED -> PENDING_WITHDRAW_REVIEW -> DRAFT
    */
   const handleWithdrawIndicator = (row: StrategicIndicator) => {
+    if (blockSuperadminWrite()) {
+      return
+    }
     ElMessageBox.confirm(
       `确定要撤回指标 "${row.name}" 的下发吗？撤回后可以重新编辑。`,
       '撤回指标下发',
@@ -4641,6 +4702,9 @@ export function useIndicatorListView(props: IndicatorListViewProps) {
 
   // 打开填报弹窗
   const handleOpenReportDialog = async (row: StrategicIndicator) => {
+    if (blockSuperadminWrite()) {
+      return
+    }
     // 2026-10-27 用户定案：本月已上报通过 → 本月锁定，不允许再编辑当月内容
     // （否则会开出新一轮草稿，状态章与「一键提交」随之混乱）。
     if (isCurrentPlanReportLocked.value) {
@@ -5166,6 +5230,9 @@ export function useIndicatorListView(props: IndicatorListViewProps) {
 
   // 保存进度填报（设为待提交状态）
   const submitProgressReport = async () => {
+    if (blockSuperadminWrite()) {
+      return
+    }
     if (!currentReportIndicator.value) {
       return
     }
@@ -5849,6 +5916,9 @@ export function useIndicatorListView(props: IndicatorListViewProps) {
   // 有锁定原因 → 当场 toast 第一条命中原因；无原因 → 走原 handleSubmitAll
   // （其内部守卫全保留作双保险：空列表/异动锁/重复提交/自评缺口/后端门禁）。
   const handleSubmitAllGate = () => {
+    if (blockSuperadminWrite()) {
+      return
+    }
     const reason = submitAllButtonDisabledReason.value
     if (reason) {
       ElMessage.warning(reason)
@@ -6049,6 +6119,9 @@ export function useIndicatorListView(props: IndicatorListViewProps) {
    * @requirement 2.6 - 使用安全的状态检查，处理无效枚举值
    */
   const handleWithdrawAllProgressApprovals = () => {
+    if (blockSuperadminWrite()) {
+      return
+    }
     // 二次校验：确保有可撤回的指标
     if (!canWithdrawAny.value) {
       ElMessage.warning(withdrawTooltip.value)
@@ -6289,6 +6362,9 @@ export function useIndicatorListView(props: IndicatorListViewProps) {
   })
 
   return {
+    // 2026-12-09：超级管理员组织只读查看者（写按钮置灰 + tooltip）
+    superadminReadOnly,
+    superadminReadOnlyTip,
     DEFAULT_APPROVAL_STATUS,
     PLAN_APPROVAL_POLL_INTERVAL_MS,
     PLAN_APPROVAL_WORKFLOW_CODE_COLLEGE,

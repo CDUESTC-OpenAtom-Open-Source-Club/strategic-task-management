@@ -122,6 +122,9 @@ const {
   canWithdrawAny,
   canWithdrawCurrentPlan,
   canWithdrawDistribution,
+  // 2026-12-09：超级管理员组织只读查看者（写按钮置灰 + tooltip）
+  superadminReadOnly,
+  superadminReadOnlyTip,
   cancelAdd,
   cancelEdit,
   cancelIndicatorEdit,
@@ -359,6 +362,12 @@ const reportFillImportVariant = ref<ReportFillTemplateVariant>('college-all')
 const reportFillTargetOrgId = ref<number | null>(null)
 
 const openReportFillImport = (variant: ReportFillTemplateVariant, targetOrgId?: number | null) => {
+  // 2026-12-09：超级管理员组织只读查看者——导入属写入口，置灰外再兜一道
+  // （可选链兜底页面壳测试 mock 缺字段）
+  if (superadminReadOnly?.value) {
+    ElMessage.warning(superadminReadOnlyTip?.value ?? '')
+    return
+  }
   // 单归口入口必须能解析出目标部门 id：拿不到就明确拦下，
   // 否则后端会按「批量」处理，把文件里所有归口线一起提交。
   if (variant === 'college-single' && !targetOrgId) {
@@ -819,7 +828,12 @@ const handleExportIndicatorList = async () => {
         <!-- 2026-11-26（用户拍板）：批量导入（06 学院多归口批量）恢复到页头
              工具栏原位（「全部导出」旁）——特殊场景按钮，不进卡头；
              职能部门的「导入」（04）在指标列表卡头（审批状态签旁）。 -->
-        <el-button v-if="isSecondaryCollege" @click="openReportFillImport('college-all')">
+        <el-button
+          v-if="isSecondaryCollege"
+          :disabled="superadminReadOnly"
+          :title="superadminReadOnly ? superadminReadOnlyTip : ''"
+          @click="openReportFillImport('college-all')"
+        >
           <el-icon><Upload /></el-icon>
           批量导入
         </el-button>
@@ -988,6 +1002,8 @@ const handleExportIndicatorList = async () => {
             <el-button
               v-if="!isSecondaryCollege && !isStrategicDept"
               size="small"
+              :disabled="superadminReadOnly"
+              :title="superadminReadOnly ? superadminReadOnlyTip : ''"
               @click="openReportFillImport('func')"
             >
               <el-icon><Upload /></el-icon>
@@ -1022,7 +1038,8 @@ const handleExportIndicatorList = async () => {
                 <span style="display: inline-block">
                   <el-button
                     size="small"
-                    :disabled="!filterOwnerDept"
+                    :disabled="!filterOwnerDept || superadminReadOnly"
+                    :title="superadminReadOnly ? superadminReadOnlyTip : ''"
                     @click="openReportFillImport('college-single', currentFunctionalOrgId ?? null)"
                   >
                     <el-icon><Upload /></el-icon>
@@ -1055,7 +1072,8 @@ const handleExportIndicatorList = async () => {
                   <el-button
                     type="primary"
                     size="small"
-                    :disabled="Boolean(submitAllButtonDisabledReason)"
+                    :disabled="Boolean(submitAllButtonDisabledReason) || superadminReadOnly"
+                    :title="superadminReadOnly ? superadminReadOnlyTip : ''"
                     @click="handleSubmitAllGate"
                   >
                     <el-icon><Upload /></el-icon>
@@ -1075,7 +1093,8 @@ const handleExportIndicatorList = async () => {
                   <el-button
                     type="warning"
                     size="small"
-                    :disabled="timeContext.isReadOnly || !canWithdrawAny"
+                    :disabled="timeContext.isReadOnly || !canWithdrawAny || superadminReadOnly"
+                    :title="superadminReadOnly ? superadminReadOnlyTip : ''"
                     @click="handleWithdrawAllProgressApprovals"
                   >
                     <el-icon><RefreshLeft /></el-icon>
@@ -1335,13 +1354,16 @@ const handleExportIndicatorList = async () => {
                         :type="hasReportContent(row) ? 'info' : 'success'"
                         size="small"
                         :disabled="
+                          superadminReadOnly ||
                           timeContext.isReadOnly ||
                           (isCurrentPlanReportLocked && hasReportContent(row))
                         "
                         :title="
-                          isCurrentPlanReportLocked && hasReportContent(row)
-                            ? '本月已上报，请于下月填报下月进度'
-                            : undefined
+                          superadminReadOnly
+                            ? superadminReadOnlyTip
+                            : isCurrentPlanReportLocked && hasReportContent(row)
+                              ? '本月已上报，请于下月填报下月进度'
+                              : undefined
                         "
                         @click="handleOpenReportDialog(row)"
                         >{{
@@ -1358,7 +1380,8 @@ const handleExportIndicatorList = async () => {
                         link
                         type="warning"
                         size="small"
-                        :disabled="timeContext.isReadOnly"
+                        :disabled="timeContext.isReadOnly || superadminReadOnly"
+                        :title="superadminReadOnly ? superadminReadOnlyTip : ''"
                         @click="handleWithdrawIndicator(row)"
                       >
                         <el-icon><RefreshLeft /></el-icon>
@@ -1370,6 +1393,8 @@ const handleExportIndicatorList = async () => {
                         link
                         type="danger"
                         size="small"
+                        :disabled="superadminReadOnly"
+                        :title="superadminReadOnly ? superadminReadOnlyTip : ''"
                         @click="handleDeleteIndicator(row)"
                         >删除</el-button
                       >
@@ -1449,7 +1474,13 @@ const handleExportIndicatorList = async () => {
       </el-form>
       <template #footer>
         <el-button @click="cancelAdd">取消</el-button>
-        <el-button type="primary" @click="saveNewRow">保存</el-button>
+        <el-button
+          type="primary"
+          :disabled="superadminReadOnly"
+          :title="superadminReadOnly ? superadminReadOnlyTip : ''"
+          @click="saveNewRow"
+          >保存</el-button
+        >
       </template>
     </el-dialog>
 
@@ -1664,7 +1695,8 @@ const handleExportIndicatorList = async () => {
         <el-button
           type="primary"
           :loading="isSavingReport || isUploadingReportFiles"
-          :disabled="isSavingReport || isUploadingReportFiles"
+          :disabled="isSavingReport || isUploadingReportFiles || superadminReadOnly"
+          :title="superadminReadOnly ? superadminReadOnlyTip : ''"
           @click="submitProgressReport"
           >保存</el-button
         >
