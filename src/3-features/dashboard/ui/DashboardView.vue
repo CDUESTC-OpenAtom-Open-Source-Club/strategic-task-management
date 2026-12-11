@@ -101,6 +101,7 @@ const {
   handleUrgeAll,
   urgeAllLoading,
   urgeAllProgress,
+  superadminReadOnly,
   helpTexts,
   initBenchmarkChart,
   initCollegeChart,
@@ -1304,8 +1305,11 @@ function openApprovalCenterFromDashboard() {
             <!-- 2026-12-08（需求5）：原「VIEW ALL ISSUES →」死按钮（无 @click）改造为
                  一键全部催办：顺序循环单条催办接口，进度在按钮文案上反馈
                  （催办中 3/12），循环期间 loading + 禁用防双击；结果聚合见
-                 useDashboardView handleUrgeAll（409/403 计跳过，最终汇总提示）。 -->
+                 useDashboardView handleUrgeAll（409/403 计跳过，最终汇总提示）。
+                 2026-12-11（催办只读隐藏）：看板是纯查看页，催办是写操作入口，
+                 超管只读查看者直接隐藏该按钮（滞后清单表格保留只读浏览）。 -->
             <el-button
+              v-if="!superadminReadOnly"
               type="danger"
               size="small"
               class="urge-all-btn"
