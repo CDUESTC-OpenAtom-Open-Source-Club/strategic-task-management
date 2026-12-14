@@ -1488,9 +1488,11 @@ function openApprovalCenterFromDashboard() {
                 <el-empty description="暂无本院指标鉴定数据" :image-size="80" />
               </div>
               <div v-else class="college-summary-list">
+                <!-- 2026-12-14（看板视角收口）：学院视角的行来自 indicator-levels 归口聚合，
+                     orgId 可为 null（行只带归口部门名），key 改用部门名 -->
                 <div
                   v-for="dept in collegeIndicatorSummary"
-                  :key="dept.orgId"
+                  :key="dept.orgName"
                   class="college-summary-row"
                 >
                   <span class="college-summary-name" :title="dept.orgName">{{ dept.orgName }}</span>

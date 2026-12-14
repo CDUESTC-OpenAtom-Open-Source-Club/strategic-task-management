@@ -58,6 +58,8 @@ import {
 } from '@/features/indicator/model/useIndicatorAppraisal'
 import { getAppraisalLevelDisplay } from '@/features/indicator/lib/appraisalGate'
 import { buildDistributionExportRowGrouping } from '@/features/indicator/lib/distributionExportGroups'
+// 2026-12-14（切换器视角辅助路径收口）：导出行集按「归口 == 视角部门」收口，与表格行集同源
+import { resolveDispatchRowOwningDept } from '@/features/indicator/lib/distributeRowOwnership'
 import IndicatorFillHistory from '@/features/plan/ui/IndicatorFillHistory.vue'
 import {
   useIndicatorDistributeView,
@@ -122,6 +124,9 @@ const {
   // 2026-12-09：超级管理员组织只读查看者（写按钮置灰 + tooltip）
   superadminReadOnly,
   superadminReadOnlyTip,
+  // 2026-12-14（切换器视角辅助路径收口）：导出行集按归口收口要用
+  strategicDeptName,
+  switcherView,
   canEditChildManualAlert,
   childManualAlertEditable,
   childManualAlertLockHint,
@@ -533,6 +538,25 @@ const matchesDistributionExportCollege = (
   return isSameDepartment(String(responsibleDept || ''), college)
 }
 
+// 2026-12-14（切换器视角辅助路径收口）：部门切换器视角下导出行集按「归口 == 视角部门」
+// 收口——53b4c0d 只收口了表格行集（学院卡片计数/展开表格），导出仍按责任学院全量出，
+// 切换器视角导出会带出其它归口部门的行（与表格口径打架）。归口解析用与表格同一份
+// resolveDispatchRowOwningDept（战略部自有行→父级核心目标部门；存量行→ownerDept 原样），
+// 匹配走 isSameDepartment（归一化、空串不匹配）。非切换器视角（战略部总览/职能部门
+// 登录）恒放行，既有导出口径零变化。
+const matchesDistributionExportOwningDept = (candidate: StrategicIndicator): boolean => {
+  if (!switcherView.value) {
+    return true
+  }
+  const owningDept = resolveDispatchRowOwningDept({
+    row: candidate,
+    indicators: strategicStore.indicators,
+    strategicDeptName: strategicDeptName.value,
+    normalizeDepartmentName
+  })
+  return isSameDepartment(owningDept, currentDept.value)
+}
+
 const getDistributionExportRowsByCollege = (college: string): DistributionExportRow[] => {
   const data: DistributionExportRow[] = []
 
@@ -540,6 +564,9 @@ const getDistributionExportRowsByCollege = (college: string): DistributionExport
     const indicatorId = String(indicator.id)
     const children = strategicStore.indicators.filter(candidate => {
       if (String(candidate.parentIndicatorId) !== indicatorId || candidate.isStrategic) {
+        return false
+      }
+      if (!matchesDistributionExportOwningDept(candidate)) {
         return false
       }
       return matchesDistributionExportCollege(candidate, college)

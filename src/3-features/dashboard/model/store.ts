@@ -625,12 +625,16 @@ export const useDashboardStore = defineStore('dashboard', () => {
   })
 
   // 任务来源分布（用于 SourcePieChart，仅学院视角）
+  // 2026-12-14（看板视角收口）：视角取有效身份（考虑切换器）——此前用登录身份
+  // user?.role / user?.department，战略部账号切到学院视角后 user.role 不是
+  // secondary_college，饼图恒空；与 sankeyData 的视角口径（effectiveRole）对齐。
+  // 学院账号直登 effectiveRole/user.role 一致，行为零变化。
   const taskSourceDistribution = computed<SourcePieData[]>(() => {
     const authStore = useAuthStore()
-    const role = authStore.user?.role
+    const role = authStore.effectiveRole
 
     if (role === 'secondary_college') {
-      const dept = authStore.user?.department
+      const dept = authStore.effectiveDepartment
       const indicators = visibleIndicators.value.filter(i => i.responsibleDept === dept)
 
       const sourceMap = new Map<string, number>()
