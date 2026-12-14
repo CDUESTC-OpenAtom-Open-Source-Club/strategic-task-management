@@ -20,7 +20,9 @@ import {
 } from '@/5-shared/lib/permissions/strategyDispatchAccess'
 import {
   filterDispatchOwnedCollegeIndicators,
+  filterDispatchOwnedCollegeIndicatorsByOwningDept,
   groupDispatchCollegeChildIndicators,
+  isDepartmentSwitcherView,
   resolveDispatchRowOwningDept
 } from '../distributeRowOwnership'
 
@@ -404,5 +406,164 @@ describe('filterDispatchOwnedCollegeIndicators（权重合计 / 写路径：下�
       indicators: [parentJiWei, strategyRowForJiWei]
     })
     expect(rows.map(row => row.id)).toEqual([201])
+  })
+})
+
+describe('isDepartmentSwitcherView（切换器视角判定单一事实源，2026-12-14 抽出）', () => {
+  const isSwitcher = (params: {
+    loginRole: string | null | undefined
+    currentDept: string
+    strategicDeptName?: string
+  }) =>
+    isDepartmentSwitcherView({
+      loginRole: params.loginRole,
+      currentDept: params.currentDept,
+      strategicDeptName: params.strategicDeptName ?? '战略发展部',
+      normalizeDepartmentName
+    })
+
+  it('战略部登录 + 切换器视角落在其它部门 → true（与 53b4c0d strategicViewingOtherDept 同谓词）', () => {
+    expect(isSwitcher({ loginRole: STRATEGIC_DEPT_ROLE, currentDept: '纪委办' })).toBe(true)
+    expect(isSwitcher({ loginRole: STRATEGIC_DEPT_ROLE, currentDept: '人力资源部' })).toBe(true)
+  })
+
+  it('战略部总览（视角 = 战略发展部）→ false（本页唯一写操作场景，恒全量/原口径）', () => {
+    expect(isSwitcher({ loginRole: STRATEGIC_DEPT_ROLE, currentDept: '战略发展部' })).toBe(false)
+  })
+
+  it('视角部门为空（切换器未水合）→ false，不把列表滤空', () => {
+    expect(isSwitcher({ loginRole: STRATEGIC_DEPT_ROLE, currentDept: '' })).toBe(false)
+    expect(isSwitcher({ loginRole: STRATEGIC_DEPT_ROLE, currentDept: '   ' })).toBe(false)
+  })
+
+  it('职能部门登录恒 false（原归口收口口径逐字不变）', () => {
+    expect(isSwitcher({ loginRole: 'functional_dept', currentDept: '纪委办' })).toBe(false)
+    expect(isSwitcher({ loginRole: null, currentDept: '纪委办' })).toBe(false)
+  })
+
+  it('部门别名归一化后比较：视角=战略发展部别名 → 视为总览（false），与原内联谓词一致', () => {
+    const aliasNormalize = (value?: string | null): string => {
+      const trimmed = String(value ?? '').trim()
+      return trimmed === '战略部' ? '战略发展部' : trimmed
+    }
+    expect(
+      isDepartmentSwitcherView({
+        loginRole: STRATEGIC_DEPT_ROLE,
+        currentDept: '战略部',
+        strategicDeptName: '战略发展部',
+        normalizeDepartmentName: aliasNormalize
+      })
+    ).toBe(false)
+  })
+})
+
+describe('filterDispatchOwnedCollegeIndicatorsByOwningDept（切换器视角：权重/门禁/复制行集收口）', () => {
+  const filterByOwning = (params: {
+    loginRole: string | null | undefined
+    currentDept: string
+    dispatchOwnerDept?: string
+    college?: string
+    indicators?: StrategicIndicator[]
+  }) =>
+    filterDispatchOwnedCollegeIndicatorsByOwningDept({
+      indicators: params.indicators ?? allIndicators,
+      college: params.college ?? '计算机学院',
+      loginRole: params.loginRole,
+      currentDept: params.currentDept,
+      dispatchOwnerDept: params.dispatchOwnerDept ?? '战略发展部',
+      strategicDeptName: '战略发展部',
+      normalizeDepartmentName
+    })
+
+  it('切换器视角（纪委办）：行集与表格同源——战略直发归口行 201 + 纪委办存量行 203', () => {
+    const rows = filterByOwning({ loginRole: STRATEGIC_DEPT_ROLE, currentDept: '纪委办' })
+    expect(rows.map(row => row.id)).toEqual([201, 203])
+  })
+
+  it('切换器视角（纪委办）权重合计语义：40 + 60 = 100，不再混入全部门合计（修复 500/100 的口径根因）', () => {
+    const rows = filterByOwning({ loginRole: STRATEGIC_DEPT_ROLE, currentDept: '纪委办' })
+    expect(rows.reduce((sum, row) => sum + Number(row.weight || 0), 0)).toBe(100)
+  })
+
+  it('切换器视角排除归口其它部门的行（202 归口教务处 / 204 教务处存量）', () => {
+    const ids = filterByOwning({ loginRole: STRATEGIC_DEPT_ROLE, currentDept: '纪委办' }).map(
+      row => row.id
+    )
+    expect(ids).not.toContain(202)
+    expect(ids).not.toContain(204)
+  })
+
+  it('切换器视角（教务处）行集随视角切换：202 + 204（对照用例）', () => {
+    const rows = filterByOwning({ loginRole: STRATEGIC_DEPT_ROLE, currentDept: '教务处' })
+    expect(rows.map(row => row.id)).toEqual([202, 204])
+  })
+
+  it('切换器视角与 groupDispatchCollegeChildIndicators 学院桶完全同源（行集一致性）', () => {
+    const grouped = groupDispatchCollegeChildIndicators({
+      indicators: allIndicators,
+      loginRole: STRATEGIC_DEPT_ROLE,
+      currentDept: '纪委办',
+      strategicDeptName: '战略发展部',
+      normalizeDepartmentName
+    })
+    const bucket = grouped.get('计算机学院') ?? []
+    expect(filterByOwning({ loginRole: STRATEGIC_DEPT_ROLE, currentDept: '纪委办' })).toEqual(
+      bucket
+    )
+  })
+
+  it('切换器视角孤儿行（父级缺失退回 ownerDept=战略发展部）不进入职能部门视角', () => {
+    const rows = filterByOwning({
+      loginRole: STRATEGIC_DEPT_ROLE,
+      currentDept: '纪委办',
+      college: '软件学院'
+    })
+    expect(rows.map(row => row.id)).toEqual([])
+  })
+
+  it('战略部总览（视角=战略发展部）：原样委托旧函数——只算战略部直发行 201/202，零回归', () => {
+    const rows = filterByOwning({
+      loginRole: STRATEGIC_DEPT_ROLE,
+      currentDept: '战略发展部',
+      dispatchOwnerDept: '战略发展部'
+    })
+    expect(rows.map(row => row.id).sort()).toEqual([201, 202])
+    expect(rows.reduce((sum, row) => sum + Number(row.weight || 0), 0)).toBe(70)
+  })
+
+  it('职能部门登录：原样委托旧函数——只算本部门存量行 203，战略直发行不计入（写路径零变化）', () => {
+    const rows = filterByOwning({
+      loginRole: 'functional_dept',
+      currentDept: '纪委办',
+      dispatchOwnerDept: '纪委办'
+    })
+    expect(rows.map(row => row.id)).toEqual([203])
+    expect(rows.reduce((sum, row) => sum + Number(row.weight || 0), 0)).toBe(60)
+  })
+
+  it('切换器视角战略指标本体（isStrategic）不参与', () => {
+    const rows = filterByOwning({
+      loginRole: STRATEGIC_DEPT_ROLE,
+      currentDept: '纪委办',
+      indicators: [parentJiWei, strategyRowForJiWei, legacyRowForJiWei]
+    })
+    expect(rows.map(row => row.id)).toEqual([201, 203])
+  })
+
+  it('切换器视角学院维度按归一化名匹配（与表格分组键同口径）', () => {
+    expect(
+      filterByOwning({
+        loginRole: STRATEGIC_DEPT_ROLE,
+        currentDept: '纪委办',
+        college: ' 计算机学院 '
+      }).map(row => row.id)
+    ).toEqual([201, 203])
+    expect(
+      filterByOwning({
+        loginRole: STRATEGIC_DEPT_ROLE,
+        currentDept: '纪委办',
+        college: '软件学院'
+      }).map(row => row.id)
+    ).toEqual([])
   })
 })
