@@ -14,8 +14,10 @@
  * ⚠️ 与战略任务页的差异：本页归属解析**与登录角色无关**——归属是数据属性不是视角属性。
  * 战略任务页 resolveRowOwnerDept 按登录角色门控（职能部门登录原样返回 ownerDept）是
  * 那个页面下钻场景的历史定案；本页的目标恰恰是让归口职能部门登录能看到归口行，
- * 所以必须登录无关。可见性政策仍由 isDispatchOwnerVisible 统一裁决：
- * 战略部登录恒全量可见（不回归），职能部门按「归口部门 == 当前视角部门」收口。
+ * 所以必须登录无关。可见性政策由 isDispatchOwnerVisible 统一裁决，外加一条切换器例外
+ * （2026-12-10 部门切换器过滤修复）：战略部登录 + 切换器视角落在其它部门时按
+ * 「归口 == 视角部门」收口；战略部总览（视角 = 战略发展部）恒全量可见，职能部门登录
+ * 按「归口部门 == 当前视角部门」收口。
  *
  * 权重/写路径（权重合计、发起下发审批的行集）沿用「下发方自有行」口径不变——
  * 战略部直发行挂在战略部自己的计划上，职能部门不可提交，也不计入其权重门禁。
@@ -25,6 +27,7 @@ import type { StrategicIndicator } from '@/shared/types'
 import {
   isDispatchOwnerVisible,
   resolveRowOwningDeptCore,
+  STRATEGIC_DEPT_ROLE,
   type DispatchLoginRole
 } from '@/5-shared/lib/permissions/strategyDispatchAccess'
 
@@ -64,7 +67,8 @@ export function resolveDispatchRowOwningDept(params: {
     const parent = params.indicators.find(
       candidate => Number(candidate?.id ?? NaN) === parentId
     ) as
-      { responsibleDept?: unknown; targetDepartment?: unknown; targetOrgName?: unknown } | undefined
+      | { responsibleDept?: unknown; targetDepartment?: unknown; targetOrgName?: unknown }
+      | undefined
     parentTarget = params.normalizeDepartmentName(
       String(parent?.responsibleDept ?? parent?.targetDepartment ?? parent?.targetOrgName ?? '')
     )
@@ -83,6 +87,13 @@ export function resolveDispatchRowOwningDept(params: {
  * 最终仍由 isDispatchOwnerVisible 裁决——战略部登录恒全量可见（2026-11-05 放宽口径
  * 不回归），职能部门登录按归口口径收口（存量行逐字不变，新增可见归口战略行）。
  *
+ * 2026-12-10（部门切换器过滤修复）：战略部登录 + 全局部门切换器视角落在**其它部门**
+ * （currentDept ≠ 战略发展部）时，学院列表必须按「归口 == 视角部门」收口。此前
+ * isDispatchOwnerVisible 对战略部登录恒放行，切换器切到人力资源部后马院列表仍混入
+ * 学工部/宣传线等全部部门的行——切换器形同虚设。两种既有模式零变化：
+ * - 战略部总览（视角 = 战略发展部）：恒全量可见（本页唯一写操作场景，不回归）；
+ * - 职能部门登录：原有归口收口口径逐字不变。
+ *
  * 分组规则与 2026-10-27 版本一致：按 responsibleDept（字符串或数组）逐项归一化后
  * 按学院归一化名分组。
  */
@@ -95,6 +106,11 @@ export function groupDispatchCollegeChildIndicators(params: {
 }): Map<string, StrategicIndicator[]> {
   const grouped = new Map<string, StrategicIndicator[]>()
   const normalizedCurrentDept = params.normalizeDepartmentName(params.currentDept || '')
+  const normalizedStrategicDept = params.normalizeDepartmentName(params.strategicDeptName || '')
+  const strategicViewingOtherDept =
+    params.loginRole === STRATEGIC_DEPT_ROLE &&
+    Boolean(normalizedCurrentDept) &&
+    normalizedCurrentDept !== normalizedStrategicDept
 
   params.indicators.forEach(indicator => {
     if (indicator.isStrategic) {
@@ -111,12 +127,15 @@ export function groupDispatchCollegeChildIndicators(params: {
     // 归口口径：与视图层 isSameDepartment 语义一致——两侧归一化、空串不匹配
     const ownerMatchesCurrentDept =
       Boolean(normalizedCurrentDept) && normalizedCurrentDept === rowOwningDept
-    if (
-      !isDispatchOwnerVisible({
-        loginRole: params.loginRole,
-        ownerMatchesCurrentDept
-      })
-    ) {
+    // 切换器视角（战略部登录 + 视角 ≠ 战略发展部）：归口必须等于视角部门，
+    // 不再走 isDispatchOwnerVisible 的战略部恒放行（那就是本次的缺陷本身）
+    const visible = strategicViewingOtherDept
+      ? ownerMatchesCurrentDept
+      : isDispatchOwnerVisible({
+          loginRole: params.loginRole,
+          ownerMatchesCurrentDept
+        })
+    if (!visible) {
       return
     }
 
