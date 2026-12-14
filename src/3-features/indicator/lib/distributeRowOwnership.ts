@@ -34,6 +34,32 @@ import {
 /** 视图层部门归一化函数（部门别名表），由调用方注入，纯函数不绑定 store */
 export type NormalizeDepartmentName = (value?: string | null) => string
 
+/**
+ * 「部门切换器视角」判定单一事实源（2026-12-14 辅助路径收口抽出）。
+ *
+ * 谓词与 53b4c0d（2026-12-10 部门切换器过滤修复）在 groupDispatchCollegeChildIndicators
+ * 内联的 strategicViewingOtherDept 完全同款：战略部登录 + 全局部门切换器视角落在
+ * **其它部门**（currentDept 非空且 ≠ 战略发展部）。两种既有模式恒 false：
+ * - 战略部总览（视角 = 战略发展部）——本页唯一写操作场景，恒全量/原口径；
+ * - 职能部门登录——原有归口收口口径逐字不变。
+ *
+ * 视角部门为空（切换器未水合）时 false：与 53b4c0d 一致，不把列表滤空。
+ */
+export function isDepartmentSwitcherView(params: {
+  loginRole: DispatchLoginRole
+  currentDept: string
+  strategicDeptName: string
+  normalizeDepartmentName: NormalizeDepartmentName
+}): boolean {
+  const normalizedCurrentDept = params.normalizeDepartmentName(params.currentDept || '')
+  const normalizedStrategicDept = params.normalizeDepartmentName(params.strategicDeptName || '')
+  return (
+    params.loginRole === STRATEGIC_DEPT_ROLE &&
+    Boolean(normalizedCurrentDept) &&
+    normalizedCurrentDept !== normalizedStrategicDept
+  )
+}
+
 /** 行上参与归属解析的字段（运行时真实字段，ownerDept 未声明在类型里） */
 export interface DispatchRowLike {
   ownerDept?: unknown
@@ -106,11 +132,13 @@ export function groupDispatchCollegeChildIndicators(params: {
 }): Map<string, StrategicIndicator[]> {
   const grouped = new Map<string, StrategicIndicator[]>()
   const normalizedCurrentDept = params.normalizeDepartmentName(params.currentDept || '')
-  const normalizedStrategicDept = params.normalizeDepartmentName(params.strategicDeptName || '')
-  const strategicViewingOtherDept =
-    params.loginRole === STRATEGIC_DEPT_ROLE &&
-    Boolean(normalizedCurrentDept) &&
-    normalizedCurrentDept !== normalizedStrategicDept
+  // 切换器视角判定单一事实源（isDepartmentSwitcherView，与 53b4c0d 内联谓词同款）
+  const strategicViewingOtherDept = isDepartmentSwitcherView({
+    loginRole: params.loginRole,
+    currentDept: params.currentDept,
+    strategicDeptName: params.strategicDeptName,
+    normalizeDepartmentName: params.normalizeDepartmentName
+  })
 
   params.indicators.forEach(indicator => {
     if (indicator.isStrategic) {
@@ -205,5 +233,78 @@ export function filterDispatchOwnedCollegeIndicators(params: {
   return visible.filter(i => {
     const ownerDept = (i as { ownerDept?: unknown }).ownerDept
     return typeof ownerDept === 'string' && ownerDept === dispatchOwner
+  })
+}
+
+/**
+ * 「下发方自有行」过滤的**切换器视角变体**（2026-12-14 辅助路径收口）。
+ *
+ * 53b4c0d 只把「看得见」（学院卡片计数/表格行集）按「归口 == 视角部门」收口，
+ * 权重合计、下发门禁、复制指标行集仍走 filterDispatchOwnedCollegeIndicators 的
+ * 「下发方自有行」口径——切换器视角下 ownerDept 恒为战略发展部，过滤形同虚设，
+ * 权重合计显示全部门合计（实测 500/100）。本函数把这三条辅助路径与表格行集对齐：
+ *
+ * - **切换器视角**（isDepartmentSwitcherView）：行归属改用归口解析
+ *   （resolveDispatchRowOwningDept，与表格行集同一份实现），命中条件 =
+ *   归口 == 视角部门（归一化后比较，空串不匹配）；学院维度同样按归一化名匹配
+ *   （与表格分组键同口径）。输出与 groupDispatchCollegeChildIndicators 的
+ *   对应学院桶完全同源。
+ * - **非切换器视角**（战略部总览 / 职能部门登录）：原样委托
+ *   filterDispatchOwnedCollegeIndicators——「下发方自有行」口径逐字不变
+ *   （战略部总览只算战略部直发行凑 100、职能部门只算本部门存量，零回归）。
+ *
+ * 战略指标本体（isStrategic）恒不参与（与两个前身函数一致）。
+ */
+export function filterDispatchOwnedCollegeIndicatorsByOwningDept(params: {
+  indicators: ReadonlyArray<StrategicIndicator>
+  college: string
+  loginRole: DispatchLoginRole
+  currentDept: string
+  /** 非切换器视角委托 filterDispatchOwnedCollegeIndicators 时使用的下发方部门 */
+  dispatchOwnerDept: string
+  strategicDeptName: string
+  normalizeDepartmentName: NormalizeDepartmentName
+}): StrategicIndicator[] {
+  const switcherView = isDepartmentSwitcherView({
+    loginRole: params.loginRole,
+    currentDept: params.currentDept,
+    strategicDeptName: params.strategicDeptName,
+    normalizeDepartmentName: params.normalizeDepartmentName
+  })
+
+  if (!switcherView) {
+    return filterDispatchOwnedCollegeIndicators({
+      indicators: params.indicators,
+      college: params.college,
+      loginRole: params.loginRole,
+      currentDept: params.currentDept,
+      dispatchOwnerDept: params.dispatchOwnerDept
+    })
+  }
+
+  const normalizedCurrentDept = params.normalizeDepartmentName(params.currentDept || '')
+  const normalizedCollege = params.normalizeDepartmentName(params.college || '')
+  if (!normalizedCurrentDept || !normalizedCollege) {
+    return []
+  }
+
+  return params.indicators.filter(i => {
+    if (i.isStrategic) {
+      return false
+    }
+    // 归口口径与表格行集同一份归属解析（resolveDispatchRowOwningDept）
+    const owningDept = resolveDispatchRowOwningDept({
+      row: i,
+      indicators: params.indicators,
+      strategicDeptName: params.strategicDeptName,
+      normalizeDepartmentName: params.normalizeDepartmentName
+    })
+    if (owningDept !== normalizedCurrentDept) {
+      return false
+    }
+    // 学院维度与表格分组键同口径：responsibleDept 归一化后逐项匹配
+    const rawDept = i.responsibleDept as string | string[] | undefined
+    const deptValues: string[] = Array.isArray(rawDept) ? rawDept : rawDept ? [rawDept] : []
+    return deptValues.some(dept => params.normalizeDepartmentName(dept) === normalizedCollege)
   })
 }

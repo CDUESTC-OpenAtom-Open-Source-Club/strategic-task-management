@@ -17,15 +17,26 @@ import {
   aggregateDeptOwnLevels,
   collegeGraySegmentCount,
   collegeTooltipCountsLine,
+  collectLinkedColleges,
+  dashboardViewScopeKey,
   emptyDeptOwnAggregate,
+  filterCollegeLevelsForScope,
+  filterCollegeTrendMonthsForScope,
+  filterDelayedItemsForScope,
+  filterMutationItemsForScope,
   isGrayMonth,
   mergeLevelAggregates,
   monthStateDeptTooltip,
   monthStateGrayLabel,
+  resolveDashboardViewScope,
   resolveMonthState,
+  summarizeCollegeIndicatorLevels,
   toCollegeBarRows,
+  type CollegeIndicatorSummaryRow,
   toCollegeRankingRows,
-  toCollegeTrendRows
+  toCollegeTrendRows,
+  type DashboardOrgRef,
+  type DashboardViewScope
 } from '@/features/dashboard/lib'
 import type { DashboardOverviewAggregate, DeptOwnLevelAggregate } from '@/features/dashboard/lib'
 import type {
@@ -52,7 +63,11 @@ import {
 } from '@/shared/lib/export/excel'
 import { buildComprehensiveReport } from '@/features/dashboard/lib/comprehensiveReport'
 // 2026-12-11（看板催办只读隐藏）：超管组织只读查看者判定复用置灰改造的唯一实现
-import { isSuperadminReadOnlyViewer } from '@/shared/lib/permissions/strategicOrgAccess'
+// 2026-12-14（看板视角收口）：登录身份组织维度归一复用同一实现
+import {
+  isSuperadminReadOnlyViewer,
+  resolveEffectiveLoginRole
+} from '@/shared/lib/permissions/strategicOrgAccess'
 import {
   GLOBAL_DATA_REFRESH_REQUEST_EVENT,
   shouldRefreshForDomains,
@@ -139,11 +154,14 @@ export function useDashboardView(props: DashboardViewProps) {
   const currentMonthNumber = new Date().getMonth() + 1
 
   // P5 看板异动汇总：异动审批中的指标清单
-  const mutationSummary = ref<
+  // 2026-12-14（看板视角收口）：接口对任何登录角色都不分流（后端无 scope），
+  // 原始清单存 Raw ref，战略部切换器视角按 target_org_id 在 computed 层收口。
+  const mutationSummaryRaw = ref<
     Array<{
       id: number
       indicator_desc: string
       weight_percent: number
+      target_org_id: number
       mutation_started_at: string
     }>
   >([])
@@ -151,9 +169,9 @@ export function useDashboardView(props: DashboardViewProps) {
     try {
       const { mutationApi } = await import('@/features/indicator/api/mutationApi')
       const response = await mutationApi.inMutation()
-      mutationSummary.value = (response.data ?? []) as typeof mutationSummary.value
+      mutationSummaryRaw.value = (response.data ?? []) as typeof mutationSummaryRaw.value
     } catch {
-      mutationSummary.value = []
+      mutationSummaryRaw.value = []
     }
   }
 
@@ -185,9 +203,11 @@ export function useDashboardView(props: DashboardViewProps) {
   // ============ 学院等级统计（2026-10-31 新口径：后端唯一数据源）============
   // 口径：①未填报学院整列不显示（接口不返回就不画）②只算已提交/已审批月报（后端过滤）
   // ③等级只看上级鉴定（ahead/normal/delayed）④手动预警等级退出看板统计
-  const collegeLevels = ref<DashboardCollegeLevelStat[]>([]) // 当月（collegeSelectedMonth）学院等级
+  // 2026-12-14（看板视角收口）：后端对战略部登录恒回全量，原始响应存 Raw ref，
+  // 视角过滤在 viewScope 的 computed 层做（切视角无需重发请求，过滤口径永远跟随视角）。
+  const collegeLevelsRaw = ref<DashboardCollegeLevelStat[]>([]) // 当月（collegeSelectedMonth）学院等级（全校原始）
   const collegeLevelsLoading = ref(false)
-  const collegeTrendMonths = ref<DashboardCollegeLevelsMonth[]>([]) // 年度趋势（只到最晚有数据月份）
+  const collegeTrendMonthsRaw = ref<DashboardCollegeLevelsMonth[]>([]) // 年度趋势（全校原始）
   const collegeTrendLoading = ref(false)
 
   // ============ 部门审核鉴定分布（2026-11-18：部门分布图唯一数据源）============
@@ -1008,14 +1028,14 @@ export function useDashboardView(props: DashboardViewProps) {
       if (!isCurrentScope()) {
         return
       }
-      collegeLevels.value = response.colleges
+      collegeLevelsRaw.value = response.colleges
     } catch (error) {
       // 口径已变：失败的是旧月份的请求，数据与提示交给新月份的请求
       if (!isCurrentScope()) {
         return
       }
       // 接口失败：清空数据走空态 + 既有错误提示，不静默回退本地计算
-      collegeLevels.value = []
+      collegeLevelsRaw.value = []
       logger.error('[Dashboard] Failed to load college levels:', error)
       ElMessage.error(
         error instanceof Error && error.message
@@ -1035,9 +1055,9 @@ export function useDashboardView(props: DashboardViewProps) {
     collegeTrendLoading.value = true
     try {
       const response = await dashboardApi.getCollegeLevelsTrend({ year: timeContext.currentYear })
-      collegeTrendMonths.value = response.months
+      collegeTrendMonthsRaw.value = response.months
     } catch (error) {
-      collegeTrendMonths.value = []
+      collegeTrendMonthsRaw.value = []
       logger.error('[Dashboard] Failed to load college levels trend:', error)
       ElMessage.error(
         error instanceof Error && error.message
@@ -1195,6 +1215,120 @@ export function useDashboardView(props: DashboardViewProps) {
   )
   const currentDepartment = computed(() => props.viewingDept || authStore.effectiveDepartment || '')
 
+  // ============================================================================
+  // 看板视角收口（2026-12-14 部门切换器视角数据源接入）
+  // ============================================================================
+  // 后端 DashboardScopeResolver 只认登录组织（战略部/admin → 全量），切换器不换登录
+  // 账号，所以学院/职能部门视角的数据源要在前端按视角收口（viewScope.ts 复刻后端
+  // 2026-11-27 角色分流的口径）。零变化边界：
+  // - 战略部总览（视角=战略发展部）恒全量；
+  // - 职能部门/学院账号直登：isStrategicLogin=false → full，后端分流口径不变；
+  // - 超管只读查看者（feidong）：默认视角=战略发展部 → full，不受影响。
+  const strategicDeptName = computed(() => orgStore.getStrategicDeptName())
+  const isStrategicLogin = computed(
+    () => resolveEffectiveLoginRole(authStore.user, authStore.userRole) === 'strategic_dept'
+  )
+  const viewScope = computed<DashboardViewScope>(() =>
+    resolveDashboardViewScope({
+      isStrategicLogin: isStrategicLogin.value,
+      viewingDept: props.viewingDept || '',
+      strategicDeptName: strategicDeptName.value,
+      resolveOrgId: deptName => {
+        const org = [...orgStore.colleges, ...orgStore.functionalDepartments].find(
+          item => item.name === deptName
+        )
+        const id = Number(org?.id ?? NaN)
+        return Number.isFinite(id) && id > 0 ? id : null
+      },
+      isCollegeName: deptName => orgStore.colleges.some(item => item.name === deptName)
+    })
+  )
+
+  // 职能部门视角的「归口关联学院」集合（对应后端 findLinkedCollegeIds：学院线指标
+  // 归口=本部门；归组键与「任务来源分布」饼图同源）。学院/职能部门视角的数据过滤
+  // computed 全部经 viewScope 派生，关联集合水合（父指标归口异步回填）后自动重算。
+  const viewLinkedColleges = computed<DashboardOrgRef[]>(() => {
+    const scope = viewScope.value
+    if (scope.kind !== 'functional') {
+      return []
+    }
+    return collectLinkedColleges({
+      indicators: strategicStore.indicators,
+      parentIndicatorMap: dashboardStore.parentIndicatorMap,
+      currentYear: timeContext.currentYear,
+      realYear: timeContext.realCurrentYear,
+      ownerDeptName: scope.org.name,
+      isCollegeName: deptName => orgStore.colleges.some(item => item.name === deptName),
+      resolveCollegeOrgId: collegeName => {
+        const id = Number(orgStore.colleges.find(item => item.name === collegeName)?.id ?? NaN)
+        return Number.isFinite(id) && id > 0 ? id : null
+      }
+    })
+  })
+
+  // 带关联学院的完整视角（过滤器入参；watch 判定只看 dashboardViewScopeKey——
+  // 关联集合水合不该触发数据重拉/下钻重置）
+  const scopedView = computed<DashboardViewScope>(() => {
+    const scope = viewScope.value
+    if (scope.kind !== 'functional') {
+      return scope
+    }
+    return { ...scope, linkedColleges: viewLinkedColleges.value }
+  })
+
+  // ---- 学院等级 / 趋势 / 异动：原始响应（Raw）→ 视角过滤（唯一消费口径）----
+  const collegeLevels = computed(() =>
+    filterCollegeLevelsForScope(collegeLevelsRaw.value, scopedView.value)
+  )
+  const collegeTrendMonths = computed(() =>
+    filterCollegeTrendMonthsForScope(collegeTrendMonthsRaw.value, scopedView.value)
+  )
+  const mutationSummary = computed(() =>
+    filterMutationItemsForScope(mutationSummaryRaw.value, viewScope.value)
+  )
+
+  /**
+   * 学院视角「指标承接汇总」的行级明细（indicator-levels(orgId=本院)）。
+   *
+   * appraisal-summary 学院视角的 departments=「本院各归口部门」分组，全量响应是
+   * 部门自身口径、无法重组该分组；indicator-levels 支持 orgId 且战略部可查任意组织，
+   * 拉本院行级明细后由 summarizeCollegeIndicatorLevels 按归口部门聚合（同口径：
+   * 只算 APPROVED 月报、鉴定优先自评）。非学院视角不请求（清空缓存）。
+   */
+  const viewCollegeIndicatorLevels = ref<DashboardIndicatorLevelItem[]>([])
+  const viewCollegeIndicatorLevelsLoading = ref(false)
+  const loadViewCollegeIndicatorLevels = async () => {
+    const scope = viewScope.value
+    if (scope.kind !== 'college' || scope.org.id === null) {
+      viewCollegeIndicatorLevels.value = []
+      return
+    }
+    viewCollegeIndicatorLevelsLoading.value = true
+    try {
+      const response = await dashboardApi.getIndicatorLevels({
+        year: timeContext.currentYear,
+        orgId: scope.org.id
+      })
+      // 响应回来时视角已切走（切部门/切年）→ 丢弃，交给新视角的请求
+      const currentScope = viewScope.value
+      if (currentScope.kind !== 'college' || currentScope.org.id !== scope.org.id) {
+        return
+      }
+      viewCollegeIndicatorLevels.value = response.items
+    } catch (error) {
+      if (viewScope.value.kind === 'college' && viewScope.value.org.id === scope.org.id) {
+        // 接口失败置空走空态：承接汇总宁缺不造假数据
+        viewCollegeIndicatorLevels.value = []
+        logger.error('[Dashboard] Failed to load view college indicator levels:', error)
+      }
+    } finally {
+      const currentScope = viewScope.value
+      if (currentScope.kind === 'college' && currentScope.org.id === scope.org.id) {
+        viewCollegeIndicatorLevelsLoading.value = false
+      }
+    }
+  }
+
   // 是否显示筛选功能（二级学院不显示）
   const _showFilterFeature = computed(() => currentRole.value !== 'secondary_college')
 
@@ -1341,8 +1475,24 @@ export function useDashboardView(props: DashboardViewProps) {
 
   // 学院视角「指标承接汇总」行数据（2026-11-27 用户拍板改造）：
   // 数据源 = 任务 1 的本院 appraisal-summary（学院角色后端已分流：departments 只含本院归口部门），
-  // 行展示 =「N 项指标 + 等级占比（正常×26 滞后×1 格式）」；职能部门/战略部视角卡片保留现状
-  const collegeIndicatorSummary = computed(() => appraisalSummary.value?.departments ?? [])
+  // 行展示 =「N 项指标 + 等级占比（正常×26 滞后×1 格式）」；职能部门/战略部视角卡片保留现状。
+  // 2026-12-14（看板视角收口）：战略部登录切到学院视角时，appraisal-summary 仍回全量
+  // （departments 是全校部门自身口径，无法重组「本院各归口部门」分组）——改由
+  // indicator-levels(orgId=本院) 按归口部门聚合（loadViewCollegeIndicatorLevels）；
+  // 其余视角沿用 appraisal-summary.departments 原样（学院账号直登后端已分流）。
+  const collegeIndicatorSummary = computed<CollegeIndicatorSummaryRow[]>(() => {
+    if (viewScope.value.kind === 'college') {
+      return summarizeCollegeIndicatorLevels(viewCollegeIndicatorLevels.value, selectedMonth.value)
+    }
+    return (appraisalSummary.value?.departments ?? []).map(dept => ({
+      orgId: dept.orgId,
+      orgName: dept.orgName,
+      ahead: dept.ahead,
+      normal: dept.normal,
+      delayed: dept.delayed,
+      total: dept.total
+    }))
+  })
 
   // 任务完成简报空态判定（2026-11-18 折中方案，PR #131 采纳内核）：
   // 选中月快照无 APPROVED 鉴定内容时，简报正文替换为「当月简报尚未审定」空态文案
@@ -1827,7 +1977,13 @@ export function useDashboardView(props: DashboardViewProps) {
   // 2026-12-08（需求5）：放开前端 TOP5 硬截断——后端本就返回全量，列表/催办状态
   // 批量查询/watch 三处联动一起去掉 slice，显示不全由表格 max-height 滚动解决。
   const delayedTasksLoading = ref(false)
-  const delayedTaskItems = ref<DashboardDelayedIndicatorItem[]>([])
+  // 2026-12-14（看板视角收口）：后端对战略部登录恒回全量，原始清单存 Raw ref，
+  // 视角过滤（学院=本院 / 职能=本部门+归口关联学院）在下方 computed 层做；
+  // 职能视角必须用 scopedView（带归口关联学院集合），否则关联学院的滞后行被漏掉。
+  const delayedTaskItemsRaw = ref<DashboardDelayedIndicatorItem[]>([])
+  const delayedTaskItems = computed(() =>
+    filterDelayedItemsForScope(delayedTaskItemsRaw.value, scopedView.value)
+  )
 
   const loadDelayedTasks = async () => {
     const isCurrentScope = captureMonthScope()
@@ -1844,14 +2000,14 @@ export function useDashboardView(props: DashboardViewProps) {
       if (!isCurrentScope()) {
         return
       }
-      delayedTaskItems.value = response.items
+      delayedTaskItemsRaw.value = response.items
     } catch (error) {
       // 口径已变：失败的是旧月份的请求，数据交给新月份的请求
       if (!isCurrentScope()) {
         return
       }
       // 接口失败：清空走空态，不打断看板（学院等级加载失败已有独立提示）
-      delayedTaskItems.value = []
+      delayedTaskItemsRaw.value = []
       logger.error('[Dashboard] Failed to load delayed indicators:', error)
     } finally {
       // 口径已变说明新月份的请求在途，loading 交给它收尾
@@ -2468,6 +2624,47 @@ export function useDashboardView(props: DashboardViewProps) {
     void loadDelayedTasks()
   })
 
+  // 2026-12-14（看板视角收口）：切换器视角变化（战略部总览 ⇄ 学院/职能部门视角）时——
+  // ① 重置下钻与选中态：旧视角的下钻部门/学院在新视角可能不可见，卡片滞留会串视角；
+  // ② 受影响数据源重新加载：全量端点（college-levels / trend / appraisal-summary /
+  //    delayed-indicators / 异动）重新请求保新鲜，学院视角另拉承接汇总行级明细；
+  //    过滤口径本身由 viewScope computed 派生（重拉失败也不回退成全校数字）；
+  // ③ 重绘四张图表（学院等级/趋势/排名 computed 已换行，等 DOM 一拍重画）。
+  // 判定用 dashboardViewScopeKey：关联学院集合的父指标水合不触发（只换过滤，不换口径）。
+  watch(
+    () => dashboardViewScopeKey(viewScope.value),
+    (scopeKey, prevScopeKey) => {
+      if (scopeKey === prevScopeKey) {
+        return
+      }
+      isDrillDown.value = false
+      drilledDept.value = ''
+      isCollegeDrillDown.value = false
+      drilledCollege.value = ''
+      selectedMonthInDrillDown.value = null
+      selectedMonthInCollegeDrillDown.value = null
+      selectedStatusFilter.value = null
+      collegeDrillStatusFilter.value = null
+      showMonthIndicatorCard.value = false
+      showCollegeMonthIndicatorCard.value = false
+      showIndicatorCard.value = false
+      selectedBenchmarkDept.value = null
+
+      void loadCollegeLevels()
+      void loadCollegeLevelsTrend()
+      void loadAppraisalSummary()
+      void loadDelayedTasks()
+      void loadMutationSummary()
+      void loadViewCollegeIndicatorLevels()
+      nextTick(() => {
+        initBenchmarkChart()
+        initCollegeChart()
+        initCollegeRankingChart()
+        initRadarChart()
+      })
+    }
+  )
+
   // 鉴定汇总（异步）到达后重绘分布图：首屏图与数据是并行加载的，
   // 图可能先渲染出全 0，等数据回来必须再画一次
   watch(appraisalSummary, () => {
@@ -2477,6 +2674,7 @@ export function useDashboardView(props: DashboardViewProps) {
   })
 
   // 监听年份变化：学院等级/滞后任务数据重新请求 + 重新渲染所有图表
+  // 2026-12-14（看板视角收口）：学院视角的承接汇总行级明细按年请求，切年重拉
   watch(
     () => timeContext.currentYear,
     () => {
@@ -2486,6 +2684,7 @@ export function useDashboardView(props: DashboardViewProps) {
       void loadAppraisalSummary()
       void loadDrillIndicatorLevels()
       void loadCollegeDrillIndicatorLevels()
+      void loadViewCollegeIndicatorLevels()
       nextTick(() => {
         initBenchmarkChart()
         initCollegeChart()
@@ -3034,6 +3233,8 @@ export function useDashboardView(props: DashboardViewProps) {
     void loadAppraisalSummary()
     // 2026-11-27：指标异动汇总首屏就取数（原只在 5 分钟兜底刷新里取，首屏 5 分钟内恒为空）
     void loadMutationSummary()
+    // 2026-12-14（看板视角收口）：学院视角首屏拉承接汇总行级明细（非学院视角为空操作）
+    void loadViewCollegeIndicatorLevels()
 
     await nextTick()
     await initRadarChart()
@@ -3084,6 +3285,8 @@ export function useDashboardView(props: DashboardViewProps) {
       // 不在下钻态时各自直接返回），否则审批终态后下钻趋势与明细仍停在旧数据
       void loadDrillIndicatorLevels()
       void loadCollegeDrillIndicatorLevels()
+      // 2026-12-14（看板视角收口）：学院视角的承接汇总行级明细同拍兜底（非学院视角空操作）
+      void loadViewCollegeIndicatorLevels()
     }, DASHBOARD_AUTO_REFRESH_INTERVAL)
   }
 
@@ -3122,7 +3325,9 @@ export function useDashboardView(props: DashboardViewProps) {
         loadAppraisalSummary(),
         // 2026-11-27：下钻态的行级鉴定明细随审批终态一起重拉（不在下钻态时各自直接返回）
         loadDrillIndicatorLevels(),
-        loadCollegeDrillIndicatorLevels()
+        loadCollegeDrillIndicatorLevels(),
+        // 2026-12-14（看板视角收口）：学院视角承接汇总行级明细随审批终态重拉（非学院视角空操作）
+        loadViewCollegeIndicatorLevels()
       ])
     })().finally(() => {
       globalDataRefreshPromise = null
