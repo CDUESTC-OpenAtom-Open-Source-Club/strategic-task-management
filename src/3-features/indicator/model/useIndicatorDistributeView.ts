@@ -2569,9 +2569,11 @@ export function useIndicatorDistributeView(props: IndicatorDistributeViewProps) 
   // 计数仍为 1 而表格 No Data。现在两侧共用这一份数据：计数取 Map 长度，表格取 Map 明细。
   // 2026-11-10 归口可见性修复：部门归属口径改用共享归属解析（战略部自有行 → 父级核心
   // 指标的目标部门 = 归口职能部门；存量行 → ownerDept 原样；孤儿行退回 ownerDept），
-  // 归口职能部门登录也能看到「本部门归口的战略部下发子指标」；可见性政策仍由
-  // isDispatchOwnerVisible 统一裁决（战略部登录恒全量可见，不回归）。判定逻辑在
-  // lib/distributeRowOwnership.ts（纯函数，与单测共用同一份实现）。
+  // 归口职能部门登录也能看到「本部门归口的战略部下发子指标」；可见性政策由
+  // isDispatchOwnerVisible 统一裁决（战略部总览恒全量可见，不回归）。
+  // 2026-12-10 部门切换器过滤修复：战略部登录 + 切换器视角落在其它部门时，
+  // 学院列表按「归口 == 视角部门」收口（此前切换器形同虚设——马院列表混入全部部门的行）。
+  // 判定逻辑在 lib/distributeRowOwnership.ts（纯函数，与单测共用同一份实现）。
   const collegeChildIndicators = computed<Map<string, StrategicIndicator[]>>(() => {
     return groupDispatchCollegeChildIndicators({
       indicators: strategicStore.indicators,

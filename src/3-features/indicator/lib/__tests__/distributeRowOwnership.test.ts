@@ -1,11 +1,13 @@
 /**
  * /distribution 学院子指标「归口部门」口径单测（2026-11-10 归口可见性修复）。
  *
- * 锁住四条口径：
+ * 锁住五条口径：
  * ① 归口职能部门视角能看到「本部门归口的战略部下发子指标」（学院卡片计数与展开表格同源）；
- * ② 职能部门存量行（职能部门创建）可见性逐字不变；战略部登录全量可见不回归；
+ * ② 职能部门存量行（职能部门创建）可见性逐字不变；战略部登录总览全量可见不回归；
  * ③ 父级缺失孤儿行退回 ownerDept 的兜底；
- * ④ 权重合计（下发方自有行口径）只算归口本部门（= 下发方）的行，写路径零变化。
+ * ④ 权重合计（下发方自有行口径）只算归口本部门（= 下发方）的行，写路径零变化；
+ * ⑤ 战略部登录 + 部门切换器视角落在其它部门时，列表按「归口 == 视角部门」收口
+ *   （2026-12-10 修复：此前切换器形同虚设，马院列表混入全部部门的行）。
  *
  * 判定逻辑与被测视图（useIndicatorDistributeView）共用同一份纯函数实现。
  */
@@ -297,6 +299,44 @@ describe('groupDispatchCollegeChildIndicators（学院卡片计数 + 展开表�
     const grouped = groupRows({ loginRole: 'strategic_dept', currentDept: '战略发展部' })
     const all = [...grouped.values()].flat()
     expect(all.some(row => row.isStrategic)).toBe(false)
+  })
+})
+
+describe('groupDispatchCollegeChildIndicators · 战略部部门切换器视角（2026-12-10 修复）', () => {
+  it('战略部登录切换到职能部门视角（纪委办）：列表只保留归口该部门的行，学院过滤不变', () => {
+    const grouped = groupRows({ loginRole: STRATEGIC_DEPT_ROLE, currentDept: '纪委办' })
+    // 归口纪委办：战略部直发行 201（父级 101 目标=纪委办）+ 纪委办存量行 203
+    expect((grouped.get('计算机学院') ?? []).map(row => row.id)).toEqual([201, 203])
+    // 归口战略发展部的孤儿行 205 在纪委办视角不可见
+    expect(grouped.get('软件学院')).toBeUndefined()
+  })
+
+  it('战略部登录切换器视角看不到归口其它部门的行（学工部/宣传线混入回归）', () => {
+    const grouped = groupRows({ loginRole: STRATEGIC_DEPT_ROLE, currentDept: '纪委办' })
+    const ids = [...grouped.values()].flat().map(row => row.id)
+    expect(ids).not.toContain(202) // 战略部直发、归口教务处
+    expect(ids).not.toContain(204) // 教务处存量行
+  })
+
+  it('战略部登录切换到教务处视角：行集随视角切换（对照用例）', () => {
+    const grouped = groupRows({ loginRole: STRATEGIC_DEPT_ROLE, currentDept: '教务处' })
+    expect((grouped.get('计算机学院') ?? []).map(row => row.id)).toEqual([202, 204])
+    expect([...grouped.keys()]).toEqual(['计算机学院'])
+  })
+
+  it('总览模式不回归：视角 = 战略发展部时保持全量可见（本页唯一写操作场景）', () => {
+    const grouped = groupRows({ loginRole: STRATEGIC_DEPT_ROLE, currentDept: '战略发展部' })
+    expect((grouped.get('计算机学院') ?? []).map(row => row.id).sort()).toEqual([
+      201, 202, 203, 204
+    ])
+    expect((grouped.get('软件学院') ?? []).map(row => row.id)).toEqual([205])
+  })
+
+  it('战略部登录视角部门为空（切换器未水合）时保持原放行口径，不把列表滤空', () => {
+    const grouped = groupRows({ loginRole: STRATEGIC_DEPT_ROLE, currentDept: '' })
+    expect((grouped.get('计算机学院') ?? []).map(row => row.id).sort()).toEqual([
+      201, 202, 203, 204
+    ])
   })
 })
 
