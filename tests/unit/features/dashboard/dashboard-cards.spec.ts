@@ -6,7 +6,9 @@
  *   「· 0 项指标」「该部门暂无接收的指标」仍留在 DOM 里）；
  * - 选中部门后卡片渲染并列出指标；选了部门但确实 0 条时空态文案保留；
  * - 下钻后未选月份时，部门 / 学院的月份指标卡同样不渲染（原 v-show 会留下「该月份暂无指标数据」）；
- * - 指标异动汇总接上数据源：有异动时渲染清单（原模板取不到该绑定，恒为空态）。
+ * - 指标异动汇总接上数据源：有异动时渲染清单（原模板取不到该绑定，恒为空态）；
+ * - 超管只读查看者（orgType=admin 且 orgId!==35）：滞后清单卡头的「一键全部催办」
+ *   写入口整颗隐藏，卡与表格保留只读浏览（2026-12-11 催办只读隐藏）。
  */
 import { describe, expect, it, vi, beforeEach } from 'vitest'
 import { shallowMount } from '@vue/test-utils'
@@ -75,7 +77,11 @@ const buildModel = () => {
     collegeMonthIndicators: ref<IndicatorRow[]>([]),
     filteredCollegeMonthIndicators: ref<IndicatorRow[]>([]),
     collegeMonthIndicatorStats: ref({ ahead: 0, normal: 0, warning: 0, delayed: 0 }),
-    mutationSummary: ref<MutationItem[]>([])
+    mutationSummary: ref<MutationItem[]>([]),
+    // 2026-12-11（催办只读隐藏）：滞后清单行与只读开关需要用例里改值，移入可变 state
+    delayedTasks: ref<unknown[]>([]),
+    // 默认非只读，超管只读用例里改 true
+    superadminReadOnly: ref(false)
   }
   const fixed = {
     timeContext: { currentYear: 2026 },
@@ -116,7 +122,6 @@ const buildModel = () => {
     collegeLevelsLoading: false,
     collegeTrendLoading: false,
     delayedTasksLoading: false,
-    delayedTasks: [] as unknown[],
     briefMonthApproved: true,
     selectedIndicatorDetail: null
   }
@@ -352,5 +357,54 @@ describe('指标异动汇总', () => {
     expect(items[0]?.text()).toContain('科研经费总量达到 1200 万')
     expect(items[0]?.text()).toContain('2026-11-20 起')
     expect(wrapper.text()).not.toContain('当前无异动中的指标')
+  })
+})
+
+describe('滞后清单催办入口（超管只读隐藏）', () => {
+  const delayedTaskRows = [
+    {
+      id: 3,
+      name: '获批省部级项目5项以上',
+      dept: '计算机学院',
+      levelText: '严重滞后',
+      selfRating: 'C',
+      appraisalLevel: 'C',
+      reminded: false,
+      reminding: false,
+      canRemind: true
+    }
+  ]
+
+  const findDelayedTaskCard = (wrapper: VueWrapper) =>
+    wrapper.findAll('.el-card-stub').find(stub => stub.text().includes('TOP 滞后任务响应清单'))
+
+  it('非只读（战略发展部等可写账号）：卡头渲染「一键全部催办」按钮', async () => {
+    const wrapper = mountDashboard()
+    const state = stateOf()
+
+    state.delayedTasks.value = delayedTaskRows
+    await nextTick()
+
+    const card = findDelayedTaskCard(wrapper)
+    expect(card).toBeTruthy()
+    expect(card?.findAll('.urge-all-btn')).toHaveLength(1)
+    expect(card?.text()).toContain('一键全部催办')
+  })
+
+  it('超管只读查看者：「一键全部催办」整颗隐藏，卡与表格保留只读浏览', async () => {
+    const wrapper = mountDashboard()
+    const state = stateOf()
+
+    state.superadminReadOnly.value = true
+    state.delayedTasks.value = delayedTaskRows
+    await nextTick()
+
+    const card = findDelayedTaskCard(wrapper)
+    // 卡没有被误伤：滞后清单（含表格）仍渲染，只是没有催办写入口
+    expect(card).toBeTruthy()
+    expect(card?.text()).toContain('TOP 滞后任务响应清单')
+    expect(card?.find('el-table-stub').exists()).toBe(true)
+    expect(card?.findAll('.urge-all-btn')).toHaveLength(0)
+    expect(wrapper.text()).not.toContain('一键全部催办')
   })
 })

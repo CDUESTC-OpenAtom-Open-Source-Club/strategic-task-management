@@ -51,6 +51,8 @@ import {
   type ExcelExportSheet
 } from '@/shared/lib/export/excel'
 import { buildComprehensiveReport } from '@/features/dashboard/lib/comprehensiveReport'
+// 2026-12-11（看板催办只读隐藏）：超管组织只读查看者判定复用置灰改造的唯一实现
+import { isSuperadminReadOnlyViewer } from '@/shared/lib/permissions/strategicOrgAccess'
 import {
   GLOBAL_DATA_REFRESH_REQUEST_EVENT,
   shouldRefreshForDomains,
@@ -1945,6 +1947,18 @@ export function useDashboardView(props: DashboardViewProps) {
   }
 
   /**
+   * 超级管理员组织「只读查看者」（2026-12-11 看板催办只读隐藏）。
+   *
+   * 数据看板是纯查看页，滞后清单卡头的「一键全部催办」是写操作入口：
+   * 只读查看者（orgType=admin 且 orgId !== 35）直接隐藏该按钮（而非置灰），
+   * 滞后清单表格本身保留只读浏览。orgId=35（战略发展部）不受影响。
+   * 判定复用 strategicOrgAccess 的唯一实现，口径与三处置灰视图一致。
+   */
+  const superadminReadOnly = computed(() =>
+    isSuperadminReadOnlyViewer(authStore.user?.orgType, authStore.user?.orgId)
+  )
+
+  /**
    * 一键全部催办（2026-12-08 需求5，替代原「VIEW ALL ISSUES」死按钮）。
    *
    * <p>对滞后清单**顺序循环**调用单条催办接口 sendReminder(indicatorId)（复用既有
@@ -3204,6 +3218,7 @@ export function useDashboardView(props: DashboardViewProps) {
     handleUrgeAll,
     urgeAllLoading,
     urgeAllProgress,
+    superadminReadOnly,
     helpTexts,
     initBenchmarkChart,
     initCollegeChart,
