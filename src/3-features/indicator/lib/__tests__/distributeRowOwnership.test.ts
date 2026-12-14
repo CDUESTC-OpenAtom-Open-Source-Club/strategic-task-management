@@ -8,6 +8,8 @@
  * ④ 权重合计（下发方自有行口径）只算归口本部门（= 下发方）的行，写路径零变化；
  * ⑤ 战略部登录 + 部门切换器视角落在其它部门时，列表按「归口 == 视角部门」收口
  *   （2026-12-10 修复：此前切换器形同虚设，马院列表混入全部部门的行）。
+ * ⑥ 切换器视角的权重/门禁/复制行集与表格行集**逐字同源**（2026-12-14 修复：
+ *   此前跨归口线加总 → 500/100；且行集若先按 owner 收窄会漏计表格可见的存量行）。
  *
  * 判定逻辑与被测视图（useIndicatorDistributeView）共用同一份纯函数实现。
  */
@@ -20,7 +22,9 @@ import {
 } from '@/5-shared/lib/permissions/strategyDispatchAccess'
 import {
   filterDispatchOwnedCollegeIndicators,
+  filterDispatchOwnedCollegeIndicatorsByOwningDept,
   groupDispatchCollegeChildIndicators,
+  isDepartmentSwitcherView,
   resolveDispatchRowOwningDept
 } from '../distributeRowOwnership'
 
@@ -404,5 +408,133 @@ describe('filterDispatchOwnedCollegeIndicators（权重合计 / 写路径：下�
       indicators: [parentJiWei, strategyRowForJiWei]
     })
     expect(rows.map(row => row.id)).toEqual([201])
+  })
+})
+
+describe('isDepartmentSwitcherView（切换器视角判定 · 单一事实源）', () => {
+  const check = (params: { loginRole: string | null | undefined; currentDept: string }) =>
+    isDepartmentSwitcherView({
+      loginRole: params.loginRole,
+      currentDept: params.currentDept,
+      strategicDeptName: '战略发展部',
+      normalizeDepartmentName
+    })
+
+  it('⑤a战略部登录 + 视角落在其它部门 → true（走归口收口）', () => {
+    expect(check({ loginRole: 'strategic_dept', currentDept: '人力资源部' })).toBe(true)
+    expect(check({ loginRole: 'strategic_dept', currentDept: '纪委办' })).toBe(true)
+  })
+
+  it('⑤b战略部总览（视角=战略发展部）→ false（写操作场景不回归）', () => {
+    expect(check({ loginRole: 'strategic_dept', currentDept: '战略发展部' })).toBe(false)
+  })
+
+  it('⑤c职能部门登录 → false（该部门归口线由登录角色天然确定）', () => {
+    expect(check({ loginRole: 'functional_dept', currentDept: '纪委办' })).toBe(false)
+    expect(check({ loginRole: 'functional_dept', currentDept: '战略发展部' })).toBe(false)
+  })
+
+  it('⑤d视角部门未水合（空串）→ false（沿用原口径，不凭空过滤）', () => {
+    expect(check({ loginRole: 'strategic_dept', currentDept: '' })).toBe(false)
+  })
+})
+
+describe('filterDispatchOwnedCollegeIndicatorsByOwningDept（切换器视角权重行集）', () => {
+  const scopeRows = (params: {
+    loginRole: string | null | undefined
+    currentDept: string
+    dispatchOwnerDept: string
+    college?: string
+    indicators?: StrategicIndicator[]
+  }) =>
+    filterDispatchOwnedCollegeIndicatorsByOwningDept({
+      indicators: params.indicators ?? allIndicators,
+      college: params.college ?? '计算机学院',
+      loginRole: params.loginRole,
+      currentDept: params.currentDept,
+      dispatchOwnerDept: params.dispatchOwnerDept,
+      strategicDeptName: '战略发展部',
+      normalizeDepartmentName
+    })
+
+  it('⑥a切换器视角：只算「归口 == 视角部门」的归口线行（不再跨线加总）', () => {
+    // 场景基线：201 归口纪委办（权重 40，战略部直发）、203 归口纪委办（权重 60，纪委办存量）
+    // → 与表格口径一致（groupDispatchCollegeChildIndicators 纪委办视角 = [201, 203]）
+    const rows = scopeRows({
+      loginRole: 'strategic_dept',
+      currentDept: '纪委办',
+      dispatchOwnerDept: '战略发展部'
+    })
+    expect(rows.map(row => row.id).sort()).toEqual([201, 203])
+    // 跨线加总会得到 40 + 30 + 60 = 130（→ 页面显示 500/100 的同类缺陷）
+    expect(rows.reduce((sum, row) => sum + Number(row.weight || 0), 0)).toBe(100)
+  })
+
+  it('⑥b切到教务处视角：行集随之切换（与表格口径同源）', () => {
+    const rows = scopeRows({
+      loginRole: 'strategic_dept',
+      currentDept: '教务处',
+      dispatchOwnerDept: '战略发展部'
+    })
+    expect(rows.map(row => row.id).sort()).toEqual([202, 204])
+  })
+
+  it('⑥c战略部总览（视角=战略发展部）：与原「下发方自有行」口径逐字等价（零回归）', () => {
+    const rows = scopeRows({
+      loginRole: 'strategic_dept',
+      currentDept: '战略发展部',
+      dispatchOwnerDept: '战略发展部'
+    })
+    expect(rows.map(row => row.id).sort()).toEqual([201, 202])
+    expect(rows.reduce((sum, row) => sum + Number(row.weight || 0), 0)).toBe(70)
+  })
+
+  it('⑥d职能部门登录：与原口径逐字等价（零回归）', () => {
+    const rows = scopeRows({
+      loginRole: 'functional_dept',
+      currentDept: '纪委办',
+      dispatchOwnerDept: '纪委办'
+    })
+    expect(rows.map(row => row.id)).toEqual([203])
+  })
+
+  it('⑥e切换器视角下存量行（owner=职能部门）不计入下发方自有行集', () => {
+    const rows = scopeRows({
+      loginRole: 'strategic_dept',
+      currentDept: '纪委办',
+      dispatchOwnerDept: '战略发展部'
+    })
+    // 存量行（203）归口纪委办 → 表格会显示它 → 权重行集必须包含它
+    // （否则「页面上看见的行 ≠ 计入权重的行」，权重少算且下发门禁被误拦）。
+    expect(rows.map(row => row.id)).toContain(203)
+    // 但归口其它部门的存量行（204 教务处）不得混入
+    expect(rows.map(row => row.id)).not.toContain(204)
+  })
+
+  it('⑥f切换器视角的行集与表格行集逐字一致（同源保证）', () => {
+    const scoped = scopeRows({
+      loginRole: 'strategic_dept',
+      currentDept: '纪委办',
+      dispatchOwnerDept: '战略发展部'
+    })
+      .map(row => row.id)
+      .sort()
+    const table = (
+      groupRows({ loginRole: 'strategic_dept', currentDept: '纪委办' }).get('计算机学院') ?? []
+    )
+      .map(row => row.id)
+      .sort()
+    expect(scoped).toEqual(table)
+  })
+
+  it('⑥g切换器视角：其它学院的行不进入本学院权重', () => {
+    const rows = scopeRows({
+      loginRole: 'strategic_dept',
+      currentDept: '纪委办',
+      dispatchOwnerDept: '战略发展部',
+      college: '软件学院'
+    })
+    // 205 归口战略发展部（父级缺失的孤儿行）→ 不属纪委办 → 排除
+    expect(rows.map(row => row.id)).not.toContain(205)
   })
 })
