@@ -37,7 +37,9 @@ import {
 import { resolveDistributionSubmitLockReason } from '@/features/indicator/lib/distributionSubmitGate'
 import {
   filterDispatchOwnedCollegeIndicators,
+  filterDispatchOwnedCollegeIndicatorsByOwningDept,
   groupDispatchCollegeChildIndicators,
+  isDepartmentSwitcherView,
   resolveDispatchRowOwningDept
 } from '@/features/indicator/lib/distributeRowOwnership'
 import {
@@ -431,6 +433,28 @@ export function useIndicatorDistributeView(props: IndicatorDistributeViewProps) 
   /** 战略发展部名称（归属解析用：识别「战略部自有行」，与战略任务页同源 orgStore 口径） */
   const strategicDeptName = computed(() => orgStore.getStrategicDeptName())
 
+  /**
+   * 部门切换器视角（2026-12-14 切换器口径统一）。
+   *
+   * 战略部登录 + 顶部切换器切到某个职能部门（视角部门 ≠ 战略发展部）时，本页**所有**
+   * 与「部门」相关的取值都必须按「视角部门」收口，否则同一页面内三处数据互相矛盾：
+   * - 表格行集：按归口 == 视角部门 收口（2026-12-10 上游已修，groupDispatchCollegeChildIndicators）；
+   * - 「该学院计划」锚定：ownerOrgId 必须取视角部门的 orgId，否则锚到别的归口线的计划；
+   * - 「自评进度 / 上报资料」：依赖锚定计划的 planId 取报告摘要，锚错线 → 两列整列「—」；
+   * - 「基础性权重合计」：行集必须含归口维度，否则同一学院所有归口线权重相加（500/100）。
+   *
+   * 判定与 groupDispatchCollegeChildIndicators 内 strategicViewingOtherDept 同源，
+   * 收敛到 lib/distributeRowOwnership.ts 的 isDepartmentSwitcherView（单一事实源）。
+   */
+  const switcherView = computed(() =>
+    isDepartmentSwitcherView({
+      loginRole: loginRole.value,
+      currentDept: currentDept.value,
+      strategicDeptName: strategicDeptName.value,
+      normalizeDepartmentName
+    })
+  )
+
   const dispatchOwnerOrgId = computed(() => {
     if (isStrategicDeptLogin.value) {
       const strategicOrgId = Number(orgStore.strategicDept?.id ?? NaN)
@@ -468,6 +492,18 @@ export function useIndicatorDistributeView(props: IndicatorDistributeViewProps) 
   >
   const currentCollegePlanReportSummary = ref<CurrentCollegePlanReportSummary>(null)
   const latestCollegePlanReportSummary = ref<{ id: number } | null>(null)
+  /**
+   * 该计划下**有明细**的报告轮次（2026-12-14 修「自评进度」「上报资料」整列「—」）。
+   *
+   * 背景：planApi 的 currentReport 遵循「可编辑草稿优先」（2026-10-24 填报入口定案，
+   * 不可改全局函数）。但下发页是只读展示场景——学院开了个还没填任何明细的草稿时，
+   * 该草稿抢占 currentReport → 明细 map 为空 → 上一轮已上报轮次的自评进度/附件
+   * 被整片遮蔽 → 两列整列「—」（实测：plan 404455 / 404457 / 404459 均有此现象）。
+   *
+   * 修法：下发页额外拉一次该计划的报告列表，在**视图层**挑出「有明细」的轮次作为
+   * 明细覆盖源；填报页的草稿优先语义完全不受影响。
+   */
+  const collegeReportsWithDetails = ref<CurrentCollegePlanReportSummary[]>([])
   const pendingCollegePlanUiState = ref<null | 'submitted' | 'withdrawn' | 'approved' | 'rejected'>(
     null
   )
@@ -587,9 +623,20 @@ export function useIndicatorDistributeView(props: IndicatorDistributeViewProps) 
     // 改造后下发方=战略部，若仍用视角部门比对，战略部切到职能部门/学院视角时会
     // 选中遗留的职能部门计划、或一条都选不中 → 编辑能进行但提交用错 plan ID。
     // 故：战略部登录用 dispatchOwnerOrgId（=战略部），职能部门登录保持原口径（零变化）。
-    const currentOrgId = isStrategicDeptLogin.value
-      ? dispatchOwnerOrgId.value
-      : currentDepartmentOrgId.value
+    //
+    // 2026-12-14（切换器口径统一）：战略部登录 + 切换器切到某职能部门视角时，
+    // 上面的「战略部恒用 dispatchOwnerOrgId」会把锚定打到 legacy 桶
+    // （created_by_org_id === 35 && 有存活指标）——该条件**不含归口维度**，
+    // 同一学院的 5 条归口线全部命中，再按 id 倒序取一条 → 锚到的是**别的归口线**的计划。
+    // 后果链：报告摘要按锚错线的 planId 取 → indicatorDetails 的指标 id 与本页行对不上
+    // → 「自评进度」「上报资料」两列整列「—」。
+    // 修法：切换器视角下改用**视角部门**的 orgId 作锚定方（与该部门账号直登同口径）：
+    // 归口桶 functional_org_id === 视角部门 → 命中本归口线；legacy 桶同理。
+    // 总览（视角=战略发展部）与职能部门登录两种既有模式零变化。
+    const currentOrgId =
+      isStrategicDeptLogin.value && !switcherView.value
+        ? dispatchOwnerOrgId.value
+        : currentDepartmentOrgId.value
 
     // 2026-11-13（归口锚定修正）：锚定口径收口到 lib/collegeFunctionalPlanAnchor.ts——
     // 归口计划（functional_org_id=本部门）优先；回退 legacy（created_by_org_id=本部门）
@@ -711,10 +758,16 @@ export function useIndicatorDistributeView(props: IndicatorDistributeViewProps) 
     // （lib/collegeFunctionalPlanAnchor.matchesCollegePlanAnchor）——
     // 归口计划（functional_org_id=本部门）或「有存活指标的 legacy 计划」
     // （created_by_org_id=本部门）命中即视为当前上下文；空壳不参与。
+    // 2026-12-14（切换器口径统一）：ownerOrgId 与 currentSelectedCollegePlan 的
+    // 锚定方保持同一口径（战略部总览 = 战略部；切换器视角 / 职能部门登录 = 视角部门），
+    // 否则守卫会与锚定互相打架（锚到的计划被判「不属于当前上下文」→ 详情反复重载）。
     return matchesCollegePlanAnchor(plan as AnchorPlanLike, {
       collegeOrgId: getOrgIdByDeptName(collegeName) ?? null,
       collegeName,
-      ownerOrgId: currentDepartmentOrgId.value,
+      ownerOrgId:
+        isStrategicDeptLogin.value && !switcherView.value
+          ? dispatchOwnerOrgId.value
+          : currentDepartmentOrgId.value,
       currentYear: timeContext.currentYear,
       resolvePlanYear: planAny => resolvePlanYear(planAny),
       normalizeOrgName: normalizeDepartmentName
@@ -1870,7 +1923,7 @@ export function useIndicatorDistributeView(props: IndicatorDistributeViewProps) 
   // 置灰判定 / 悬停 title / 点击 gate toast 三处共用同一份条件与优先级。
   // 条件清单与优先级（第一条命中即用）：只读 → 组织未匹配 → 非本部门填报人 →
   // 本部门异动锁 → 学院级联异动锁 → 无子指标 → 权重合计≠100 → 下发在途。
-  // 注意：getter 体内读取 collegeTotalWeight / getMyCollegeIndicators（声明在
+  // 注意：getter 体内读取 collegeTotalWeight / getCurrentScopeCollegeIndicators（声明在
   // 本文件更后方），依赖 computed 惰性求值，与既有 TDZ 收口口径一致——
   // 不得把本 computed 的求值提前到这些 const 声明之前（如 watch 的 source）。
   const distributionSubmitButtonDisabledReason = computed(() => {
@@ -1883,7 +1936,9 @@ export function useIndicatorDistributeView(props: IndicatorDistributeViewProps) 
       collegeMutationLockCollegeName: collegeMutationLockDetail.value?.collegeName,
       collegeMutationLockStepName: collegeMutationLockDetail.value?.stepName,
       functionalMutationLockStepName: functionalMutationLockDetail.value?.stepName,
-      hasChildIndicators: getDispatchOwnerCollegeIndicators(selectedCollege.value || '').length > 0,
+      // 2026-12-14（切换器口径统一）：与权重合计同一行集口径（切换器视角按归口收口），
+      // 否则会出现「头部显示 100/100，按钮却因跨线合计 500 被拦」的自相矛盾。
+      hasChildIndicators: getCurrentScopeCollegeIndicators(selectedCollege.value || '').length > 0,
       collegeTotalWeight: collegeTotalWeight.value,
       isBatchDistributing: isBatchDistributing.value
     })
@@ -2176,6 +2231,7 @@ export function useIndicatorDistributeView(props: IndicatorDistributeViewProps) 
     if (!selectedCollege.value) {
       currentCollegePlanReportSummary.value = null
       latestCollegePlanReportSummary.value = null
+      collegeReportsWithDetails.value = []
       return
     }
 
@@ -2190,6 +2246,7 @@ export function useIndicatorDistributeView(props: IndicatorDistributeViewProps) 
     ) {
       currentCollegePlanReportSummary.value = null
       latestCollegePlanReportSummary.value = null
+      collegeReportsWithDetails.value = []
       return
     }
 
@@ -2197,14 +2254,56 @@ export function useIndicatorDistributeView(props: IndicatorDistributeViewProps) 
       // 页面态与 /strategic-tasks 对齐：
       // 优先展示当前轮次 report 的业务状态（如退回后回到草稿），
       // 审批中心再通过 workflow 详情补足历史轨迹。
+      //
+      // ⚠️ 本次**不**透传 functionalOrgId（实测证伪，2026-12-14）：
+      // ① 后端 findReportsByPlanId(planId, functionalOrgId) 是严格等值过滤
+      //    （functionalOrgId.equals(report.getFunctionalOrgId())，null 不匹配）；
+      // ② plan_report.functional_org_id **无存量回填**（V104 只回填了 plan 表，
+      //    该表当时 0 行）——实测本地库 12 条报告有 10 条为 NULL；
+      // ③ 前端 reportMatchesFunctionalOrg 对 null 同样判为不匹配。
+      // 传参会把这些历史报告**全部滤空**：本来有数据的线（实测 404459 / 404460）
+      // 反而从「有值」变成整列「—」——把一个缺陷换成另一个。
+      // 归口串台的根治在**计划锚定修复**（planId 按归口线锚定，见
+      // currentSelectedCollegePlan），不在报告查询参数。
+      //
+      // 另：同时拉该计划的全部报告轮次，供视图层挑出「有明细」的轮次
+      // （空明细草稿会抢占 currentReport → 遮蔽上一轮已上报数据 → 三列整列「—」）。
+      const reportFunctionalOrgId = null
       currentCollegePlanReportSummary.value = await indicatorFillApi.getCurrentMonthPlanReport(
         planId,
-        reportOrgId
+        reportOrgId,
+        undefined,
+        reportFunctionalOrgId
       )
       latestCollegePlanReportSummary.value = await indicatorFillApi.getLatestCurrentMonthPlanReport(
         planId,
-        reportOrgId
+        reportOrgId,
+        undefined,
+        reportFunctionalOrgId
       )
+
+      // 该计划下所有报告轮次——视图层挑「有明细」的轮次用。
+      // 失败不阻断主流程（明细覆盖退化为只用 currentReport）。
+      try {
+        const allReports = await indicatorFillApi.getPlanReportList(planId)
+        const resolveReportTimestamp = (
+          report: {
+            updatedAt?: string | null
+            createdAt?: string | null
+          } | null
+        ): number => new Date(report?.updatedAt || report?.createdAt || 0).getTime()
+        collegeReportsWithDetails.value = Array.isArray(allReports)
+          ? [...(allReports as CurrentCollegePlanReportSummary[])].sort(
+              (left, right) => resolveReportTimestamp(right) - resolveReportTimestamp(left)
+            )
+          : []
+      } catch (reportListError) {
+        collegeReportsWithDetails.value = []
+        logger.warn(
+          '[IndicatorDistributeView] 加载当前学院计划报告列表失败（明细覆盖退化为当前轮次）:',
+          reportListError
+        )
+      }
 
       const rawReportStatus = String(currentCollegePlanReportSummary.value?.status || '')
         .trim()
@@ -3203,13 +3302,16 @@ export function useIndicatorDistributeView(props: IndicatorDistributeViewProps) 
     // 存量历史指标真删掉（弹窗文案自称不可恢复），违反「存量只保留为只读历史」，
     // 且批量撤回正依赖这些在审指标存在。源侧同理，避免把他部门指标复制成本次下发的新指标。
     // 职能部门登录时 dispatchOwnerDept === 当前部门，本改动等价于原口径（零变化）。
-    const sourceIndicators = getDispatchOwnerCollegeIndicators(sourceCollege)
+    // 2026-12-14（切换器口径统一）：切换器视角下再按「归口 == 视角部门」收口——
+    // 否则会把别的归口线的行复制成当前归口线的新指标（跨归口串台）。
+    // 总览 / 职能部门登录两种模式下与原口径逐字等价。
+    const sourceIndicators = getCurrentScopeCollegeIndicators(sourceCollege)
     if (sourceIndicators.length === 0) {
       ElMessage.warning('来源学院当前没有可复制的子指标')
       return
     }
 
-    const currentIndicators = getDispatchOwnerCollegeIndicators(targetCollege)
+    const currentIndicators = getCurrentScopeCollegeIndicators(targetCollege)
     if (copyClearExisting.value) {
       const blockedIndicator = currentIndicators.find(indicator => !canManageChildDraft(indicator))
       if (blockedIndicator) {
@@ -3984,7 +4086,61 @@ export function useIndicatorDistributeView(props: IndicatorDistributeViewProps) 
     })
   }
 
+  /**
+   * 本页「当前口径行集」（权重合计 / 下发门禁 / 复制 / 按钮锁共用，2026-12-14 切换器口径统一）。
+   *
+   * 在 getDispatchOwnerCollegeIndicators 之上，切换器视角额外按「归口 == 视角部门」收口，
+   * 与本页表格行集（groupDispatchCollegeChildIndicators，2026-12-10 上游已修）同源：
+   * 页面上看见的行 = 计入权重的行 = 发起下发审批的行。
+   *
+   * 修掉的实测缺陷：切换到人力资源部后「基础性权重合计 500 / 100」——同一学院的
+   * 5 条归口线（教务处 / 人力资源部 / 科技处 …）每条各 100，被一次性加总。
+   * 后端 BasicTaskWeightValidationService 的口径是「某条计划线的 BASIC 任务集合
+   * + 目标学院」求和 = 100，逐线校验；前端必须与之一致。
+   *
+   * 非切换器视角零变化：战略部总览沿用原「下发方自有行」口径（写操作场景不变），
+   * 职能部门登录沿用原口径。
+   */
+  const getCurrentScopeCollegeIndicators = (college: string) => {
+    return filterDispatchOwnedCollegeIndicatorsByOwningDept({
+      indicators: strategicStore.indicators,
+      college,
+      loginRole: loginRole.value,
+      currentDept: currentDept.value,
+      dispatchOwnerDept: dispatchOwnerDept.value,
+      strategicDeptName: strategicDeptName.value,
+      normalizeDepartmentName
+    })
+  }
+
   const resolveIndicatorTaskType = (indicator: StrategicIndicator): string => {
+    // 2026-12-14（切换器口径统一 · 权重合计修复）：
+    // 「基础性」判定必须以**后端行级 task_type** 为准（/indicators 列表逐行富化，
+    // 服务端直查 sys_task，无任务列表的 org 权限过滤）。此前只看 type2，而 type2 在
+    // 后端库表已移除、前端映射缺省恒为「基础性」→ 发展性子指标被误计入合计。
+    // 与战略任务页 isCollegeTabBasicWeightRow（collegeTabDistribute.ts）同款优先级：
+    // 行级 taskType → 任务类型映射 → type2 兜底。
+    const rowTaskType = String(
+      (indicator as StrategicIndicator & { taskType?: string | null }).taskType || ''
+    )
+      .trim()
+      .toUpperCase()
+    if (rowTaskType) {
+      // 有行级 task_type 即以其为准（严格判定：非 BASIC 即非基础性）——
+      // 与 isCollegeTabBasicWeightRow「有值即严格判 BASIC」口径一致。
+      return rowTaskType === 'BASIC' ? '基础性' : '发展性'
+    }
+
+    // 任务类型映射层（currentPlanTaskTypeMap：当前计划的任务 → taskType）：
+    // 覆盖「行级 taskType 缺失」的行（如本地新增的内存草稿行、后端旧响应）。
+    const mappedTaskType = String(currentPlanTaskTypeMap.value[getIndicatorTaskId(indicator)] || '')
+      .trim()
+      .toUpperCase()
+    if (mappedTaskType) {
+      return mappedTaskType === 'BASIC' ? '基础性' : '发展性'
+    }
+
+    // type2 兜底：后端库表已移除 type2，前端缺省恒为「基础性」，仅作最后兜底。
     const directType = String(indicator.type2 || '').trim()
     if (directType) {
       return directType
@@ -4120,7 +4276,10 @@ export function useIndicatorDistributeView(props: IndicatorDistributeViewProps) 
 
     // 权重合计与草稿判定按「本次下发的下发方」口径（战略部 → 战略发展部新下发的子指标），
     // 职能部门历史存量不计入（否则存量权重会把合计顶过 100）。
-    const childIndicators = getDispatchOwnerCollegeIndicators(college)
+    // 2026-12-14（切换器口径统一）：与头部「基础性权重合计」同一行集口径
+    // （切换器视角按归口收口）——否则会出现「头部显示 100/100，点下发却报
+    // 权重合计不是 100（实际按跨线 500 判定）」的自相矛盾。
+    const childIndicators = getCurrentScopeCollegeIndicators(college)
     const basicTaskIndicators = childIndicators.filter(isBasicTaskIndicator)
     const basicTaskWeightTotal = basicTaskIndicators.reduce(
       (sum, indicator) => sum + Number(indicator.weight || 0),
@@ -4250,9 +4409,23 @@ export function useIndicatorDistributeView(props: IndicatorDistributeViewProps) 
   const getCollegeStatus = (college: string) => {
     // 只统计当前部门下发给该学院的指标
     // 2026-11-05：战略部登录放宽为「本下发方 + 存量兼容」，职能部门登录口径不变。
+    // 2026-12-14（切换器口径统一）：切换器视角下改用与表格同源的归口收口行集——
+    // 否则别的归口线的已下发行会让本学院被误判为「已有已下发指标」，
+    // 把「新增指标」入口挡掉（页面显示了行、却不让新增）。
     const childIndicators = strategicStore.indicators.filter(i => {
       if (i.isStrategic) {
         return false
+      }
+      if (switcherView.value) {
+        const owningDept = resolveDispatchRowOwningDept({
+          row: i,
+          indicators: strategicStore.indicators,
+          strategicDeptName: strategicDeptName.value,
+          normalizeDepartmentName
+        })
+        if (normalizeDepartmentName(currentDept.value) !== owningDept) {
+          return false
+        }
       }
       if (
         !isDispatchOwnerVisible({
@@ -4363,9 +4536,19 @@ export function useIndicatorDistributeView(props: IndicatorDistributeViewProps) 
   // collegeChildIndicators）统计——归口计划（functional_org_id=本部门）的子指标
   // owner=战略发展部，旧 ownerDept===本部门过滤会把它漏计（工学院×教务处
   // 已下发 100 却显示 0/100）。战略部登录保持「下发方自有行」口径不变（写路径零回归）。
+  // 2026-12-14（切换器口径统一）：战略部登录 + 切换器切到某职能部门视角时，行集额外按
+  // 「归口 == 视角部门」收口（getCurrentScopeCollegeIndicators），与本页表格行集同源。
+  // 此前跨归口线加总 → 同一学院 5 条线 × 100 = 500（实测 500/100 红色超标）。
+  // 非切换器视角（战略部总览 / 职能部门登录）口径不变。
   const collegeTotalWeight = computed(() => {
     if (!selectedCollege.value) {
       return 0
+    }
+
+    if (switcherView.value) {
+      return getCurrentScopeCollegeIndicators(selectedCollege.value)
+        .filter(isBasicTaskIndicator)
+        .reduce((sum, indicator) => sum + Number(indicator.weight || 0), 0)
     }
 
     if (!isStrategicDeptLogin.value) {
@@ -4752,17 +4935,61 @@ export function useIndicatorDistributeView(props: IndicatorDistributeViewProps) 
   // 与战略任务管理页同一数据源——报告列表接口返回的「当期轮次」明细覆盖到子指标行。
   // 不再直接展示计划详情内嵌的 pending 字段：草稿期那会外泄学院未提交的填报内容，
   // 且审批全部通过后计划详情当期上下文为空会导致三列整列空白。
+  //
+  // 2026-12-14（切换器口径统一 · 修「自评进度」「上报资料」整列「—」）：
+  // 实测根因是「**空明细草稿抢占 currentReport**」——planApi 的 currentReport 选取
+  // 遵循「可编辑草稿优先」（2026-10-24 填报入口定案，**不能改全局函数**），
+  // 但下发页是**只读展示**场景：学院开了个还没填任何明细的草稿（DRAFT，
+  // indicatorDetails 为空）时，该草稿会抢占 currentReport → 明细 map 为空 →
+  // 上一轮已上报轮次的自评进度/附件被整片遮蔽 → 两列整列「—」。
+  //
+  // 修法（视图层局部，不动全局取值口径）：本页的明细覆盖源改为
+  // 「currentReport 若为**空明细草稿**则回退到有明细的轮次」。
+  // 填报页的草稿优先语义完全不受影响（它读的是 planApi 的原始返回值）。
   const collegeReportDetailByIndicatorId = computed(() => {
     const map = new Map<string, Record<string, unknown>>()
-    const details = currentCollegePlanReportSummary.value?.indicatorDetails
-    if (Array.isArray(details)) {
+    const summary = currentCollegePlanReportSummary.value
+    const hasReportDetails = (report: { indicatorDetails?: unknown } | null | undefined): boolean =>
+      Array.isArray(report?.indicatorDetails) && report.indicatorDetails.length > 0
+
+    const isEmptyDraft = (report: { status?: unknown; indicatorDetails?: unknown } | null) => {
+      if (!report) {
+        return false
+      }
+      const normalizedStatus = String(report.status || '')
+        .trim()
+        .toUpperCase()
+      return ['DRAFT', 'REJECTED'].includes(normalizedStatus) && !hasReportDetails(report)
+    }
+
+    // 收集明细来源：
+    // - currentReport 不是空明细草稿 → 用它（常规路径，行为不变）；
+    // - currentReport 是空明细草稿 → 改用「该计划下所有有明细的轮次」**合并**
+    //   （collegeReportsWithDetails 已按更新时间倒序，后轮次覆盖前轮次）。
+    //
+    // ⚠️ 必须**合并**而非只取一个轮次：实测同一学院同月的多个轮次里，
+    // 较新的轮次可能只含部分指标的明细（如 report 19 只有 2 条、report 2 有 3 条），
+    // 只取一个会让另一批指标整列落空「—」。
+    const sourceReports: Array<{ indicatorDetails?: unknown }> = isEmptyDraft(summary)
+      ? (collegeReportsWithDetails.value.filter(hasReportDetails) as Array<{
+          indicatorDetails?: unknown
+        }>)
+      : summary
+        ? [summary as { indicatorDetails?: unknown }]
+        : []
+
+    sourceReports.forEach(report => {
+      const details = report.indicatorDetails
+      if (!Array.isArray(details)) {
+        return
+      }
       details.forEach((detail: Record<string, unknown>) => {
         const indicatorId = detail?.indicatorId
         if (indicatorId !== undefined && indicatorId !== null) {
           map.set(String(indicatorId), detail)
         }
       })
-    }
+    })
     return map
   })
 
@@ -5110,7 +5337,10 @@ export function useIndicatorDistributeView(props: IndicatorDistributeViewProps) 
     getChildManualAlertTagType,
     handleChildManualAlertChange,
     savingChildManualAlertId,
+    // 2026-12-14（切换器口径统一）：导出路径按归口收口时需要与表格同源的行集
+    collegeChildIndicators,
     colleges,
+    switcherView,
     closeCopyIndicatorsDialog,
     confirmDepartmentPlanApprovalSubmission,
     copyClearExisting,

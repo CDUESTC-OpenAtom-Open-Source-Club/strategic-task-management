@@ -19,9 +19,11 @@
  * 「归口 == 视角部门」收口；战略部总览（视角 = 战略发展部）恒全量可见，职能部门登录
  * 按「归口部门 == 当前视角部门」收口。
  *
- * 权重/写路径（权重合计、发起下发审批的行集）沿用「下发方自有行」口径不变——
- * 战略部直发行挂在战略部自己的计划上，职能部门不可提交，也不计入其权重门禁。
- * 本模块只放宽「看得见」，不改变「算谁的权重」（零回归红线）。
+ * 权重/写路径（权重合计、发起下发审批的行集）在**非切换器视角**沿用「下发方自有行」
+ * 口径不变——战略部直发行挂在战略部自己的计划上，职能部门不可提交，也不计入其权重门禁。
+ * ⚠️ 切换器视角例外（2026-12-14）：该视角下权重/门禁/复制行集按「归口 == 视角部门」
+ * 收口（filterDispatchOwnedCollegeIndicatorsByOwningDept），与表格行集同源——
+ * 页面上看见的行 = 计入权重的行。切换器视角下写闸门另由 canWriteDispatchOwnedRow 裁决。
  */
 import type { StrategicIndicator } from '@/shared/types'
 import {
@@ -81,6 +83,46 @@ export function resolveDispatchRowOwningDept(params: {
 }
 
 /**
+ * 「部门切换器视角」判定（2026-12-14 切换器口径统一）。
+ *
+ * <p>背景：2026-12-10 上游已修「学院列表计数 + 展开表格行集」在切换器视角下按归口收口
+ * （groupDispatchCollegeChildIndicators 内的 strategicViewingOtherDept 分支）。但本页
+ * 还有三处仍按旧口径取值，导致切换器切到某职能部门后**同一页面内数据互相矛盾**：
+ *
+ * <ol>
+ *   <li>「该学院计划」锚定（currentSelectedCollegePlan）：ownerOrgId 恒取战略发展部
+ *       （dispatchOwnerOrgId），切到人力资源部视角时锚到的仍是**别的归口线**的计划；
+ *   <li>「自评进度 / 上报资料」两列：数据源是「当前选中学院的当轮上报报告摘要」，
+ *       报告摘要按锚定计划的 planId 取，锚错线 → 取到别条线的报告 → 指标 id 对不上
+ *       → 两列整列「—」；</li>
+ *   <li>「基础性权重合计」：行集取「下发方自有行」且**不含归口维度**，把同一学院
+ *       下所有归口线的权重加总（5 条线 × 100 = 500）。</li>
+ * </ol>
+ *
+ * <p>本函数把「是否处于切换器视角」抽成单一事实源，供上述三处共用，避免口径分裂。
+ * 判定条件与 groupDispatchCollegeChildIndicators 的 strategicViewingOtherDept 逐字一致：
+ * 登录角色是战略发展部 + 视角部门非空且 ≠ 战略发展部。</p>
+ *
+ * <p>两种既有模式零变化：
+ * - 战略部总览（视角 = 战略发展部）：false → 三处沿用原口径；
+ * - 职能部门登录：false → 沿用原口径（该部门归口线由登录角色天然确定）。</p>
+ */
+export function isDepartmentSwitcherView(params: {
+  loginRole: DispatchLoginRole
+  currentDept: string
+  strategicDeptName: string
+  normalizeDepartmentName: NormalizeDepartmentName
+}): boolean {
+  const normalizedCurrentDept = params.normalizeDepartmentName(params.currentDept || '')
+  const normalizedStrategicDept = params.normalizeDepartmentName(params.strategicDeptName || '')
+  return (
+    params.loginRole === STRATEGIC_DEPT_ROLE &&
+    Boolean(normalizedCurrentDept) &&
+    normalizedCurrentDept !== normalizedStrategicDept
+  )
+}
+
+/**
  * 按学院分组的子指标单一事实源（学院卡片「N 个子指标」计数 + 展开表格行共用）。
  *
  * 可见性判定：行的「归口部门」（resolveDispatchRowOwningDept）== 当前视角部门，
@@ -106,11 +148,12 @@ export function groupDispatchCollegeChildIndicators(params: {
 }): Map<string, StrategicIndicator[]> {
   const grouped = new Map<string, StrategicIndicator[]>()
   const normalizedCurrentDept = params.normalizeDepartmentName(params.currentDept || '')
-  const normalizedStrategicDept = params.normalizeDepartmentName(params.strategicDeptName || '')
-  const strategicViewingOtherDept =
-    params.loginRole === STRATEGIC_DEPT_ROLE &&
-    Boolean(normalizedCurrentDept) &&
-    normalizedCurrentDept !== normalizedStrategicDept
+  const strategicViewingOtherDept = isDepartmentSwitcherView({
+    loginRole: params.loginRole,
+    currentDept: params.currentDept,
+    strategicDeptName: params.strategicDeptName,
+    normalizeDepartmentName: params.normalizeDepartmentName
+  })
 
   params.indicators.forEach(indicator => {
     if (indicator.isStrategic) {
@@ -162,6 +205,77 @@ export function groupDispatchCollegeChildIndicators(params: {
   })
 
   return grouped
+}
+
+/**
+ * 「归口线行集」过滤（2026-12-14 切换器口径统一 · 权重合计专用）。
+ *
+ * <p>背景：「基础性权重合计」此前取 filterDispatchOwnedCollegeIndicators 的「下发方自有行」，
+ * 该过滤**不含归口维度**——同一学院下每条归口线（教务处 / 人力资源部 / 科技处 …）的行
+ * 都被算进来，5 条线 × 100 = 500，与后端「每条线各自 = 100」的校验口径（BasicTaskWeightValidationService
+ * 按 plan 的 BASIC 任务集合 + 目标学院求和）不一致 → 页面长期显示红色超标。</p>
+ *
+ * <p>修法：切换器视角（战略部登录 + 视角 ≠ 战略发展部）下，行集额外按
+ * 「归口部门 == 视角部门」收口，与 groupDispatchCollegeChildIndicators 的表格口径同源
+ * ——页面上看见的行 = 计入权重的行。</p>
+ *
+ * <p>非切换器视角零变化：战略部总览沿用原「下发方自有行」口径（写操作场景不变），
+ * 职能部门登录沿用原口径。</p>
+ */
+export function filterDispatchOwnedCollegeIndicatorsByOwningDept(params: {
+  indicators: ReadonlyArray<StrategicIndicator>
+  college: string
+  loginRole: DispatchLoginRole
+  currentDept: string
+  dispatchOwnerDept: string
+  strategicDeptName: string
+  normalizeDepartmentName: NormalizeDepartmentName
+}): StrategicIndicator[] {
+  const switcherView = isDepartmentSwitcherView({
+    loginRole: params.loginRole,
+    currentDept: params.currentDept,
+    strategicDeptName: params.strategicDeptName,
+    normalizeDepartmentName: params.normalizeDepartmentName
+  })
+  if (!switcherView) {
+    return filterDispatchOwnedCollegeIndicators({
+      indicators: params.indicators,
+      college: params.college,
+      loginRole: params.loginRole,
+      currentDept: params.currentDept,
+      dispatchOwnerDept: params.dispatchOwnerDept
+    })
+  }
+
+  // 切换器视角：行集**直接**取「归口 == 视角部门」的集合，与表格口径
+  // （groupDispatchCollegeChildIndicators 的同一谓词）逐字一致。
+  //
+  // ⚠️ 不能先按「ownerDept == 战略发展部」收窄：那样会剔掉「归口=视角部门、
+  // 但 ownerDept 是该部门自己」的存量行——而表格会显示这些行 → 页面上看见的行
+  // ≠ 计入权重的行（权重少算 / 为 0，且下发门禁被误拦）。
+  // 存量行是否可写由 canWriteDispatchOwnedRow（写闸门）单独裁决，与「算权重」无关。
+  const normalizedCurrentDept = params.normalizeDepartmentName(params.currentDept || '')
+  return params.indicators.filter(indicator => {
+    if (indicator.isStrategic) {
+      return false
+    }
+    const rawDept = indicator.responsibleDept as string | string[] | undefined
+    const deptValues = Array.isArray(rawDept) ? rawDept : rawDept ? [rawDept] : []
+    const matchesCollege = deptValues.some(
+      dept =>
+        params.normalizeDepartmentName(dept) === params.normalizeDepartmentName(params.college)
+    )
+    if (!matchesCollege) {
+      return false
+    }
+    const owningDept = resolveDispatchRowOwningDept({
+      row: indicator,
+      indicators: params.indicators,
+      strategicDeptName: params.strategicDeptName,
+      normalizeDepartmentName: params.normalizeDepartmentName
+    })
+    return Boolean(normalizedCurrentDept) && normalizedCurrentDept === owningDept
+  })
 }
 
 /**

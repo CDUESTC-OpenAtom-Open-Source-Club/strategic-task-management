@@ -128,7 +128,10 @@ const {
   getChildManualAlertSeverity,
   handleChildManualAlertChange,
   savingChildManualAlertId,
+  // 2026-12-14（切换器口径统一）：导出路径按归口收口时需要与表格同源的行集
+  collegeChildIndicators,
   colleges,
+  switcherView,
   closeCopyIndicatorsDialog,
   confirmDepartmentPlanApprovalSubmission,
   copyClearExisting,
@@ -536,10 +539,26 @@ const matchesDistributionExportCollege = (
 const getDistributionExportRowsByCollege = (college: string): DistributionExportRow[] => {
   const data: DistributionExportRow[] = []
 
+  // 2026-12-14（切换器口径统一）：切换器视角下导出行必须与页面表格同源
+  // （按「归口 == 视角部门」收口），否则 Excel 会混入其它归口线的指标行，
+  // 与用户看到的表格口径不一致。
+  // 表格行集单一事实源 = collegeChildIndicators（按学院归一化名分组）。
+  const scopedChildren = new Map<string, StrategicIndicator[]>()
+  if (switcherView.value) {
+    const collegeKey = normalizeDepartmentName(college)
+    ;(collegeChildIndicators.value.get(collegeKey) ?? []).forEach(child => {
+      const key = String(child.id)
+      scopedChildren.set(key, [child])
+    })
+  }
+
   receivedParentIndicators.value.forEach(indicator => {
     const indicatorId = String(indicator.id)
     const children = strategicStore.indicators.filter(candidate => {
       if (String(candidate.parentIndicatorId) !== indicatorId || candidate.isStrategic) {
+        return false
+      }
+      if (switcherView.value && !scopedChildren.has(String(candidate.id))) {
         return false
       }
       return matchesDistributionExportCollege(candidate, college)
