@@ -118,6 +118,16 @@
               >
                 使用钉钉扫码登录
               </el-button>
+              <!-- 学校统一身份认证（Casdoor）入口：后端 enabled 时显示 -->
+              <el-button
+                v-if="ssoAvailable"
+                link
+                type="primary"
+                data-testid="casdoor-login"
+                @click="handleCasdoorJump"
+              >
+                统一身份认证登录
+              </el-button>
             </template>
           </LoginForm>
 
@@ -153,6 +163,14 @@ import { ref, computed, onMounted, onUnmounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { useAuthStore } from '@/features/auth/model/store'
+import {
+  casdoorAvailable,
+  completeCasdoorLogin,
+  consumeCasdoorCallback,
+  fetchCasdoorStatus,
+  startCasdoorLogin,
+  validateCasdoorState
+} from '@/features/auth/lib/casdoor'
 import {
   completeDingTalkQrLogin,
   consumeDingTalkQrCallback,
@@ -198,6 +216,53 @@ const handleDingTalkQrJump = async (): Promise<void> => {
   }
   errorMessage.value = '钉钉扫码登录暂不可用，请稍后重试或使用账号密码登录'
   ElMessage.error(errorMessage.value)
+}
+
+// ==================== 学校统一身份认证（Casdoor，2026-12-15 接入） ====================
+// 与钉钉扫码同构：点入口整页跳学校 Casdoor 授权页，授权后回跳本页
+// （URL 带 code/state），boot 消费换码完成登录。state 前缀 casdoor_，
+// 用于与钉钉回跳（authCode）区分，避免两套回跳消费互相误伤。
+
+const ssoAvailable = computed(() => casdoorAvailable.value)
+
+/** 点「统一身份认证登录」：探活 + 拼授权 URL 整页跳转；失败表单报错 */
+const handleCasdoorJump = async (): Promise<void> => {
+  const authorizeUrl = await startCasdoorLogin()
+  if (authorizeUrl) {
+    window.location.href = authorizeUrl
+    return
+  }
+  errorMessage.value = '统一身份认证暂不可用，请稍后重试或使用账号密码登录'
+  ElMessage.error(errorMessage.value)
+}
+
+/**
+ * 页面挂载：消费统一身份认证回跳。
+ * 返回 true 表示本次回跳属于 Casdoor（已消费，成功或失败），
+ * 调用方据此跳过钉钉回跳消费——钉钉的消费函数也认 code 参数，会误抢。
+ */
+const bootCasdoorLogin = async (): Promise<boolean> => {
+  const callback = consumeCasdoorCallback()
+  if (!callback) {
+    return false
+  }
+  // state 前缀不是 casdoor_ 的 code 回跳属于其他通道（如钉钉），不消费
+  if (!callback.state.startsWith('casdoor_')) {
+    return false
+  }
+  if (!validateCasdoorState(callback.state)) {
+    errorMessage.value = '统一身份认证失败：回调校验未通过，请重新登录'
+    ElMessage.error(errorMessage.value)
+    return true
+  }
+  const result = await completeCasdoorLogin(callback.code)
+  if (result.success) {
+    finishLoginSuccess()
+  } else {
+    errorMessage.value = result.error || '统一身份认证登录失败，请重试'
+    ElMessage.error(errorMessage.value)
+  }
+  return true
 }
 
 /** 登录成功统一落地：表单/扫码两条路径共用（跳转按角色，与旧逻辑一致） */
@@ -479,8 +544,19 @@ onMounted(async () => {
   startBgRotation()
   updateTime()
   timeInterval = setInterval(updateTime, 1000)
-  // 钉钉扫码探活 + 授权回跳消费：不阻塞首屏（接口失败时登录页保持原样）
-  void bootDingTalkQrLogin()
+  // 统一身份认证回跳消费优先：钉钉的消费函数也认 code 参数，会误抢 CASDoor 回跳。
+  // 非 CASDoor 回跳（干净进入/钉钉回跳）再走钉钉探活 + 消费。
+  // 均不阻塞首屏（接口失败时登录页保持原样）。
+  void (async () => {
+    const consumed = await bootCasdoorLogin()
+    if (consumed) {
+      return
+    }
+    void bootDingTalkQrLogin()
+    // 统一身份认证入口可见性：静默探活，未启用时不显示
+    const status = await fetchCasdoorStatus()
+    casdoorAvailable.value = Boolean(status?.enabled && status?.configured)
+  })()
 })
 
 onUnmounted(() => {
