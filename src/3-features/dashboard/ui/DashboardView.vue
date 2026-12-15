@@ -92,7 +92,6 @@ const {
   handleResize,
   handleSankeyLinkClick,
   handleSankeyNodeClick,
-  handleIndicatorRowClick,
   handleCloseIndicatorDetail,
   selectedIndicatorDetail,
   handleSourceClick,
@@ -545,14 +544,8 @@ function openApprovalCenterFromDashboard() {
                     popper-class="indicator-detail-popover"
                   >
                     <template #reference>
-                      <div
-                        class="indicator-status-item indicator-status-item--clickable"
-                        :class="getStatusClass(indicator.status)"
-                        role="button"
-                        tabindex="0"
-                        @click="handleIndicatorRowClick(indicator)"
-                        @keydown.enter="handleIndicatorRowClick(indicator)"
-                      >
+                      <!-- 2026-12-14 用户定调：明细卡指标行只展示不跳转（下钻层级太深且常为空页），明细看悬浮卡 -->
+                      <div class="indicator-status-item" :class="getStatusClass(indicator.status)">
                         <div class="indicator-info">
                           <div class="indicator-name" :title="indicator.name">
                             {{ indicator.name }}
@@ -730,14 +723,8 @@ function openApprovalCenterFromDashboard() {
                     popper-class="indicator-detail-popover"
                   >
                     <template #reference>
-                      <div
-                        class="indicator-status-item indicator-status-item--clickable"
-                        :class="getStatusClass(indicator.status)"
-                        role="button"
-                        tabindex="0"
-                        @click="handleIndicatorRowClick(indicator)"
-                        @keydown.enter="handleIndicatorRowClick(indicator)"
-                      >
+                      <!-- 2026-12-14 用户定调：明细卡指标行只展示不跳转（下钻层级太深且常为空页），明细看悬浮卡 -->
+                      <div class="indicator-status-item" :class="getStatusClass(indicator.status)">
                         <div class="indicator-info">
                           <div class="indicator-name" :title="indicator.name">
                             {{ indicator.name }}
@@ -1002,14 +989,8 @@ function openApprovalCenterFromDashboard() {
                     popper-class="indicator-detail-popover"
                   >
                     <template #reference>
-                      <div
-                        class="indicator-status-item indicator-status-item--clickable"
-                        :class="getStatusClass(indicator.status)"
-                        role="button"
-                        tabindex="0"
-                        @click="handleIndicatorRowClick(indicator)"
-                        @keydown.enter="handleIndicatorRowClick(indicator)"
-                      >
+                      <!-- 2026-12-14 用户定调：明细卡指标行只展示不跳转（下钻层级太深且常为空页），明细看悬浮卡 -->
+                      <div class="indicator-status-item" :class="getStatusClass(indicator.status)">
                         <div class="indicator-info">
                           <div class="indicator-name" :title="indicator.name">
                             {{ indicator.name }}
