@@ -185,6 +185,7 @@ import {
 } from '@/features/auth/lib/dingtalk'
 import LoginForm from './LoginForm.vue'
 import { resolveLoginCallback } from '@/features/auth/lib/loginCallback'
+import { preloadImages } from '@/features/auth/lib/preloadImages'
 import { announcementApi } from '@/features/admin/api/announcementApi'
 import { APP_VERSION_LABEL } from '@/shared/config/app-version'
 
@@ -372,24 +373,11 @@ const defaultBgImages: BgImage[] = [
   }
 ]
 
-// Preload background images and wait for completion
-const preloadImages = (): Promise<void[]> => {
-  const tasks = defaultBgImages.map(
-    img =>
-      new Promise<void>(resolve => {
-        const match = img.background.match(/url\((.*?)\)/)
-        if (!match) {
-          resolve()
-          return
-        }
-        const imgEl = new Image()
-        imgEl.onload = () => resolve()
-        imgEl.onerror = () => resolve()
-        imgEl.src = match[1]
-      })
-  )
-  return Promise.all(tasks)
-}
+// 背景图 URL 列表：从 background 的 url(...) 中提取，交给 preloadImages 统一预加载
+// （外网图片在慢网/内网环境可能永远不回调，超时兜底保证登录页核心流程不被阻塞）
+const bgImageUrls = defaultBgImages
+  .map(img => img.background.match(/url\((.*?)\)/)?.[1] ?? '')
+  .filter(url => url !== '')
 
 const startBgRotation = () => {
   bgInterval = setInterval(() => {
@@ -552,7 +540,7 @@ const loadLoginAnnouncements = async () => {
 // Lifecycle
 onMounted(async () => {
   bgImages.value = defaultBgImages
-  await preloadImages() // 等待所有图片加载完成后再启动轮播
+  await preloadImages(bgImageUrls) // 等待所有图片加载完成后再启动轮播（超时兜底，最多等 4s）
   await loadLoginAnnouncements()
   startBgRotation()
   updateTime()
