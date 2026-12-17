@@ -14,6 +14,7 @@
 import { ref } from 'vue'
 import { apiClient as api } from '@/shared/api/client'
 import { logger } from '@/shared/lib/utils/logger'
+import { CASDOOR_STATE_PREFIX, CASDOOR_STATE_STORAGE_KEY } from './loginCallback'
 
 export interface CasdoorStatus {
   enabled: boolean
@@ -59,15 +60,12 @@ export const fetchCasdoorStatus = async (): Promise<CasdoorStatus | null> => {
 /** 生成随机的 state 参数（CSRF 防护；Math.random 对防重放足够使用） */
 const generateStateToken = (): string => {
   const random = Math.random().toString(36).slice(2)
-  return `casdoor_${Date.now().toString(36)}_${random}`
+  return `${CASDOOR_STATE_PREFIX}${Date.now().toString(36)}_${random}`
 }
-
-/** 回程 state 校验的 sessionStorage 键（整页跳走再跳回，内存态丢失） */
-const STATE_STORAGE_KEY = 'sism.casdoor.state'
 
 const persistState = (state: string): void => {
   if (typeof sessionStorage !== 'undefined') {
-    sessionStorage.setItem(STATE_STORAGE_KEY, state)
+    sessionStorage.setItem(CASDOOR_STATE_STORAGE_KEY, state)
   }
 }
 
@@ -79,7 +77,7 @@ export const validateCasdoorState = (state: string): boolean => {
   if (!state || typeof sessionStorage === 'undefined') {
     return false
   }
-  return sessionStorage.getItem(STATE_STORAGE_KEY) === state
+  return sessionStorage.getItem(CASDOOR_STATE_STORAGE_KEY) === state
 }
 
 export interface CasdoorAuthorizeUrlOptions {
@@ -139,6 +137,8 @@ export const startCasdoorLogin = async (): Promise<string> => {
 /**
  * 消费授权回跳：Casdoor 会跳回 redirect_uri?code=..&state=..，
  * 登录页挂载时调用；取到授权码并把回跳参数从地址栏清掉。state 由调用方校验。
+ * 只能对 resolveLoginCallback 分流确认归属 Casdoor 的回跳调用（D04）：
+ * 钉钉回跳兼容 code 参数名，未分流先消费会把它误清掉。
  */
 export const consumeCasdoorCallback = (): { code: string; state: string } | null => {
   if (typeof window === 'undefined') {

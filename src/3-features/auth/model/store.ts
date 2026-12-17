@@ -565,7 +565,15 @@ export const useAuthStore = defineStore('auth', () => {
 
     try {
       const response = await api.post('/auth/casdoor/login', { code })
-      return await applyLoginResponse(response as Record<string, unknown>)
+      const result = await applyLoginResponse(response as Record<string, unknown>)
+      if (result.success) {
+        // 2026-12-17（主代理拍板，同密码登录 2026-11-29 口径）：统一身份认证登录
+        // 同样证明不了钉钉身份——响应不带 identities 时不得沿用浏览器残留的钉钉
+        // 身份上下文（含切换器），成功落地后必须清空。回归用例见
+        // store.casdoor.unit.test.ts「钉钉身份残留后改用统一身份认证登录」。
+        clearIdentityContext()
+      }
+      return result
     } catch (error: unknown) {
       logger.warn('[Auth] 统一身份认证登录失败:', error)
       markErrorHandled(error)

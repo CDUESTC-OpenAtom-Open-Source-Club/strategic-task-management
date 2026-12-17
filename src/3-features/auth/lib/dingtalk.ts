@@ -16,6 +16,7 @@ import { ref } from 'vue'
 import dd from 'dingtalk-jsapi'
 import { apiClient as api } from '@/shared/api/client'
 import { logger } from '@/shared/lib/utils/logger'
+import { DINGTALK_QR_STATE_STORAGE_KEY } from './loginCallback'
 
 const AUTH_CODE_TIMEOUT_MS = 10000
 
@@ -217,12 +218,9 @@ const generateStateToken = (): string => {
   return `qr_${Date.now().toString(36)}_${random}`
 }
 
-/** 整页跳转回程 state 校验的 sessionStorage 键（同标签页跳走再跳回，内存态丢失） */
-const QR_STATE_STORAGE_KEY = 'sism.dingtalk.qr.state'
-
 const persistQrState = (state: string): void => {
   if (typeof sessionStorage !== 'undefined') {
-    sessionStorage.setItem(QR_STATE_STORAGE_KEY, state)
+    sessionStorage.setItem(DINGTALK_QR_STATE_STORAGE_KEY, state)
   }
 }
 
@@ -234,7 +232,7 @@ export const validateDingTalkQrState = (state: string): boolean => {
   if (!state || typeof sessionStorage === 'undefined') {
     return false
   }
-  return sessionStorage.getItem(QR_STATE_STORAGE_KEY) === state
+  return sessionStorage.getItem(DINGTALK_QR_STATE_STORAGE_KEY) === state
 }
 
 /**
@@ -375,6 +373,9 @@ export const completeDingTalkQrLogin = async (
 /**
  * 消费扫码回跳（整页跳转通道）：钉钉授权后会跳回 redirect_uri?authCode=..&state=..，
  * 登录页挂载时调用；取到授权码并把回跳参数从地址栏清掉。state 由调用方校验。
+ * 只能对 resolveLoginCallback 分流确认归属钉钉的回跳调用（D04）：本函数兼容
+ * authCode 与 code 两种参数名，Casdoor 回跳（code/casdoor_ state）若未先分流
+ * 会被这里误清掉。
  */
 export const consumeDingTalkQrCallback = (): { authCode: string; state: string } | null => {
   if (typeof window === 'undefined') {

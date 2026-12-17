@@ -184,6 +184,7 @@ import {
   validateDingTalkQrState
 } from '@/features/auth/lib/dingtalk'
 import LoginForm from './LoginForm.vue'
+import { resolveLoginCallback } from '@/features/auth/lib/loginCallback'
 import { announcementApi } from '@/features/admin/api/announcementApi'
 import { APP_VERSION_LABEL } from '@/shared/config/app-version'
 
@@ -237,32 +238,28 @@ const handleCasdoorJump = async (): Promise<void> => {
 }
 
 /**
- * 页面挂载：消费统一身份认证回跳。
- * 返回 true 表示本次回跳属于 Casdoor（已消费，成功或失败），
- * 调用方据此跳过钉钉回跳消费——钉钉的消费函数也认 code 参数，会误抢。
+ * 页面挂载：消费统一身份认证回跳（resolveLoginCallback 已判定归属 Casdoor 才调用）。
+ * 返回 true 表示登录成功（即将跳转）；state 校验失败或换码失败只保留错误提示并
+ * 返回 false，调用方继续完成其余初始化（D05 失败恢复：无需刷新即可重试）。
  */
 const bootCasdoorLogin = async (): Promise<boolean> => {
   const callback = consumeCasdoorCallback()
   if (!callback) {
     return false
   }
-  // state 前缀不是 casdoor_ 的 code 回跳属于其他通道（如钉钉），不消费
-  if (!callback.state.startsWith('casdoor_')) {
-    return false
-  }
   if (!validateCasdoorState(callback.state)) {
     errorMessage.value = '统一身份认证失败：回调校验未通过，请重新登录'
     ElMessage.error(errorMessage.value)
-    return true
+    return false
   }
   const result = await completeCasdoorLogin(callback.code)
   if (result.success) {
     finishLoginSuccess()
-  } else {
-    errorMessage.value = result.error || '统一身份认证登录失败，请重试'
-    ElMessage.error(errorMessage.value)
+    return true
   }
-  return true
+  errorMessage.value = result.error || '统一身份认证登录失败，请重试'
+  ElMessage.error(errorMessage.value)
+  return false
 }
 
 /** 登录成功统一落地：表单/扫码两条路径共用（跳转按角色，与旧逻辑一致） */
@@ -274,35 +271,51 @@ const finishLoginSuccess = (): void => {
   router.push(defaultRoute)
 }
 
-/** 页面挂载：探活扫码可用性；若是从钉钉授权页回跳（URL 带 authCode/state）直接进入换码 */
+/**
+ * 页面挂载：消费已确认归属钉钉的扫码回跳（resolveLoginCallback 判定后调用）。
+ * 干净进入 / 归属不明的回跳不进这里（消费函数兼容 authCode/code，会误清参数），
+ * 由 initThirdPartyEntries 走探活出码。本函数自己绝不 start 出新 state——
+ * 探活用 probe（不碰 state 存储），避免把「跳转前保存的校验值」冲掉。
+ */
 const bootDingTalkQrLogin = async (): Promise<void> => {
-  // 2026-11-29（用户扫码实测踩坑）：回跳消费必须先于 startDingTalkQrLogin——
-  // start 内部会 refresh 出新 state 并覆盖 sessionStorage，把「跳转前保存的旧 state」
-  // 冲掉，导致回跳 state 校验必然失败（用户看到的「回调校验未通过」就是它）。
-  // 顺序改为：先消费回跳（有 authCode 就直接走校验+换码，全程不碰 state 存储），
-  // 没有回跳参数（干净进入）才 start 探活并生成首个授权参数。
   const callback = consumeDingTalkQrCallback()
-  if (callback) {
-    // 探活不碰 state：只为恢复「使用钉钉扫码登录」链接的可见性（回跳后 boot 不走 start）
-    await probeDingTalkQrStatus()
-    if (!validateDingTalkQrState(callback.state)) {
-      errorMessage.value = '扫码登录失败：回调校验未通过，请重新点击「使用钉钉扫码登录」'
-      ElMessage.error(errorMessage.value)
-      return
-    }
-    const result = await completeDingTalkQrLogin(callback.authCode)
-    if (result.success) {
-      finishLoginSuccess()
-    } else {
-      errorMessage.value = result.error || dingTalkQrError.value || '扫码登录失败，请重试'
-      ElMessage.error(errorMessage.value)
-    }
+  if (!callback) {
+    // 分流判了钉钉但回跳参数已被清（如消费后手动刷新）：按干净进入处理
+    await startDingTalkQrLogin()
     return
   }
-  const available = await startDingTalkQrLogin()
-  if (!available) {
+  // 探活不碰 state：只为恢复「使用钉钉扫码登录」链接的可见性
+  await probeDingTalkQrStatus()
+  if (!validateDingTalkQrState(callback.state)) {
+    errorMessage.value = '扫码登录失败：回调校验未通过，请重新点击「使用钉钉扫码登录」'
+    ElMessage.error(errorMessage.value)
     return
   }
+  const result = await completeDingTalkQrLogin(callback.authCode)
+  if (result.success) {
+    finishLoginSuccess()
+  } else {
+    errorMessage.value = result.error || dingTalkQrError.value || '扫码登录失败，请重试'
+    ElMessage.error(errorMessage.value)
+  }
+}
+
+/**
+ * 统一身份认证入口可见性探活：enabled && configured 才显示，
+ * status 失败或关闭时隐藏且账号密码可用（静默失败，不阻塞首屏）。
+ */
+const probeCasdoorEntry = async (): Promise<void> => {
+  const status = await fetchCasdoorStatus()
+  casdoorAvailable.value = Boolean(status?.enabled && status?.configured)
+}
+
+/**
+ * 第三方登录入口初始化（干净进入 / Casdoor 回跳消费失败后的恢复路径共用）：
+ * 钉钉扫码探活出码 + 统一身份认证入口探活，均静默失败（入口保持隐藏，账号密码可用）。
+ */
+const initThirdPartyEntries = async (): Promise<void> => {
+  void startDingTalkQrLogin()
+  await probeCasdoorEntry()
 }
 
 // Background rotation
@@ -544,18 +557,29 @@ onMounted(async () => {
   startBgRotation()
   updateTime()
   timeInterval = setInterval(updateTime, 1000)
-  // 统一身份认证回跳消费优先：钉钉的消费函数也认 code 参数，会误抢 CASDoor 回跳。
-  // 非 CASDoor 回跳（干净进入/钉钉回跳）再走钉钉探活 + 消费。
+  // 登录回跳分流（D04）：先用纯函数判归属（不动 URL），再由归属方消费自己的参数。
+  // 旧实现 Casdoor 消费函数见 code 就清参数，钉钉的 code 回跳会被抢先清掉。
   // 均不阻塞首屏（接口失败时登录页保持原样）。
   void (async () => {
-    const consumed = await bootCasdoorLogin()
-    if (consumed) {
+    const owner = resolveLoginCallback(new URLSearchParams(window.location.search), key =>
+      sessionStorage.getItem(key)
+    )
+    if (owner === 'casdoor') {
+      // D05 失败恢复：校验/换码失败只保留提示，继续初始化其余入口（无需刷新即可重试）
+      const succeeded = await bootCasdoorLogin()
+      if (!succeeded) {
+        await initThirdPartyEntries()
+      }
       return
     }
-    void bootDingTalkQrLogin()
-    // 统一身份认证入口可见性：静默探活，未启用时不显示
-    const status = await fetchCasdoorStatus()
-    casdoorAvailable.value = Boolean(status?.enabled && status?.configured)
+    if (owner === 'dingtalk') {
+      // 钉钉回跳消费；入口可见性在 boot 内用 probe 恢复（不 start 出新二维码，
+      // 避免冲掉跳转前保存的校验 state），Casdoor 入口照常探活
+      await bootDingTalkQrLogin()
+      await probeCasdoorEntry()
+      return
+    }
+    await initThirdPartyEntries()
   })()
 })
 

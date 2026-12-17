@@ -245,6 +245,9 @@ describe('登录响应填充 identities', () => {
   })
 
   it('账号密码登录不带 identities：保持单身份，不残留上次会话的身份列表', async () => {
+    // 2026-11-29 拍板口径：密码登录证明不了钉钉身份，成功后显式 clearIdentityContext。
+    // 统一身份认证登录（casdoorLogin）已按同口径对齐，回归用例互引见
+    // store.casdoor.unit.test.ts「钉钉身份残留后改用统一身份认证登录」。
     localStorage.setItem('identityContext', JSON.stringify({ identities: identitiesPayload }))
 
     const authStore = useAuthStore()
