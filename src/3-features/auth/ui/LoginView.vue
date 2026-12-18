@@ -118,6 +118,16 @@
               >
                 使用钉钉扫码登录
               </el-button>
+              <!-- 学校统一身份认证（Casdoor）入口：后端 enabled 时显示 -->
+              <el-button
+                v-if="ssoAvailable"
+                link
+                type="primary"
+                data-testid="casdoor-login"
+                @click="handleCasdoorJump"
+              >
+                统一身份认证登录
+              </el-button>
             </template>
           </LoginForm>
 
@@ -154,6 +164,14 @@ import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { useAuthStore } from '@/features/auth/model/store'
 import {
+  casdoorAvailable,
+  completeCasdoorLogin,
+  consumeCasdoorCallback,
+  fetchCasdoorStatus,
+  startCasdoorLogin,
+  validateCasdoorState
+} from '@/features/auth/lib/casdoor'
+import {
   completeDingTalkQrLogin,
   consumeDingTalkQrCallback,
   dingTalkLoginError,
@@ -166,8 +184,15 @@ import {
   validateDingTalkQrState
 } from '@/features/auth/lib/dingtalk'
 import LoginForm from './LoginForm.vue'
+import { resolveLoginCallback } from '@/features/auth/lib/loginCallback'
+import { preloadImages } from '@/features/auth/lib/preloadImages'
 import { announcementApi } from '@/features/admin/api/announcementApi'
 import { APP_VERSION_LABEL } from '@/shared/config/app-version'
+import bgCampusBuilding from '@/features/auth/assets/login-bg/campus-building.jpg'
+import bgUniversityLibrary from '@/features/auth/assets/login-bg/university-library.jpg'
+import bgGraduationCeremony from '@/features/auth/assets/login-bg/graduation-ceremony.jpg'
+import bgHistoricHall from '@/features/auth/assets/login-bg/historic-hall.jpg'
+import bgEveningCampus from '@/features/auth/assets/login-bg/evening-campus.jpg'
 
 const router = useRouter()
 const authStore = useAuthStore()
@@ -200,6 +225,49 @@ const handleDingTalkQrJump = async (): Promise<void> => {
   ElMessage.error(errorMessage.value)
 }
 
+// ==================== 学校统一身份认证（Casdoor，2026-12-15 接入） ====================
+// 与钉钉扫码同构：点入口整页跳学校 Casdoor 授权页，授权后回跳本页
+// （URL 带 code/state），boot 消费换码完成登录。state 前缀 casdoor_，
+// 用于与钉钉回跳（authCode）区分，避免两套回跳消费互相误伤。
+
+const ssoAvailable = computed(() => casdoorAvailable.value)
+
+/** 点「统一身份认证登录」：探活 + 拼授权 URL 整页跳转；失败表单报错 */
+const handleCasdoorJump = async (): Promise<void> => {
+  const authorizeUrl = await startCasdoorLogin()
+  if (authorizeUrl) {
+    window.location.href = authorizeUrl
+    return
+  }
+  errorMessage.value = '统一身份认证暂不可用，请稍后重试或使用账号密码登录'
+  ElMessage.error(errorMessage.value)
+}
+
+/**
+ * 页面挂载：消费统一身份认证回跳（resolveLoginCallback 已判定归属 Casdoor 才调用）。
+ * 返回 true 表示登录成功（即将跳转）；state 校验失败或换码失败只保留错误提示并
+ * 返回 false，调用方继续完成其余初始化（D05 失败恢复：无需刷新即可重试）。
+ */
+const bootCasdoorLogin = async (): Promise<boolean> => {
+  const callback = consumeCasdoorCallback()
+  if (!callback) {
+    return false
+  }
+  if (!validateCasdoorState(callback.state)) {
+    errorMessage.value = '统一身份认证失败：回调校验未通过，请重新登录'
+    ElMessage.error(errorMessage.value)
+    return false
+  }
+  const result = await completeCasdoorLogin(callback.code)
+  if (result.success) {
+    finishLoginSuccess()
+    return true
+  }
+  errorMessage.value = result.error || '统一身份认证登录失败，请重试'
+  ElMessage.error(errorMessage.value)
+  return false
+}
+
 /** 登录成功统一落地：表单/扫码两条路径共用（跳转按角色，与旧逻辑一致） */
 const finishLoginSuccess = (): void => {
   loginFormRef.value?.resetErrorCount()
@@ -209,35 +277,51 @@ const finishLoginSuccess = (): void => {
   router.push(defaultRoute)
 }
 
-/** 页面挂载：探活扫码可用性；若是从钉钉授权页回跳（URL 带 authCode/state）直接进入换码 */
+/**
+ * 页面挂载：消费已确认归属钉钉的扫码回跳（resolveLoginCallback 判定后调用）。
+ * 干净进入 / 归属不明的回跳不进这里（消费函数兼容 authCode/code，会误清参数），
+ * 由 initThirdPartyEntries 走探活出码。本函数自己绝不 start 出新 state——
+ * 探活用 probe（不碰 state 存储），避免把「跳转前保存的校验值」冲掉。
+ */
 const bootDingTalkQrLogin = async (): Promise<void> => {
-  // 2026-11-29（用户扫码实测踩坑）：回跳消费必须先于 startDingTalkQrLogin——
-  // start 内部会 refresh 出新 state 并覆盖 sessionStorage，把「跳转前保存的旧 state」
-  // 冲掉，导致回跳 state 校验必然失败（用户看到的「回调校验未通过」就是它）。
-  // 顺序改为：先消费回跳（有 authCode 就直接走校验+换码，全程不碰 state 存储），
-  // 没有回跳参数（干净进入）才 start 探活并生成首个授权参数。
   const callback = consumeDingTalkQrCallback()
-  if (callback) {
-    // 探活不碰 state：只为恢复「使用钉钉扫码登录」链接的可见性（回跳后 boot 不走 start）
-    await probeDingTalkQrStatus()
-    if (!validateDingTalkQrState(callback.state)) {
-      errorMessage.value = '扫码登录失败：回调校验未通过，请重新点击「使用钉钉扫码登录」'
-      ElMessage.error(errorMessage.value)
-      return
-    }
-    const result = await completeDingTalkQrLogin(callback.authCode)
-    if (result.success) {
-      finishLoginSuccess()
-    } else {
-      errorMessage.value = result.error || dingTalkQrError.value || '扫码登录失败，请重试'
-      ElMessage.error(errorMessage.value)
-    }
+  if (!callback) {
+    // 分流判了钉钉但回跳参数已被清（如消费后手动刷新）：按干净进入处理
+    await startDingTalkQrLogin()
     return
   }
-  const available = await startDingTalkQrLogin()
-  if (!available) {
+  // 探活不碰 state：只为恢复「使用钉钉扫码登录」链接的可见性
+  await probeDingTalkQrStatus()
+  if (!validateDingTalkQrState(callback.state)) {
+    errorMessage.value = '扫码登录失败：回调校验未通过，请重新点击「使用钉钉扫码登录」'
+    ElMessage.error(errorMessage.value)
     return
   }
+  const result = await completeDingTalkQrLogin(callback.authCode)
+  if (result.success) {
+    finishLoginSuccess()
+  } else {
+    errorMessage.value = result.error || dingTalkQrError.value || '扫码登录失败，请重试'
+    ElMessage.error(errorMessage.value)
+  }
+}
+
+/**
+ * 统一身份认证入口可见性探活：enabled && configured 才显示，
+ * status 失败或关闭时隐藏且账号密码可用（静默失败，不阻塞首屏）。
+ */
+const probeCasdoorEntry = async (): Promise<void> => {
+  const status = await fetchCasdoorStatus()
+  casdoorAvailable.value = Boolean(status?.enabled && status?.configured)
+}
+
+/**
+ * 第三方登录入口初始化（干净进入 / Casdoor 回跳消费失败后的恢复路径共用）：
+ * 钉钉扫码探活出码 + 统一身份认证入口探活，均静默失败（入口保持隐藏，账号密码可用）。
+ */
+const initThirdPartyEntries = async (): Promise<void> => {
+  void startDingTalkQrLogin()
+  await probeCasdoorEntry()
 }
 
 // Background rotation
@@ -264,54 +348,36 @@ const loginAnnouncements = ref<
 const defaultBgImages: BgImage[] = [
   {
     id: 1,
-    background:
-      'url(https://images.unsplash.com/photo-1562774053-701939374585?w=1920&q=80) center/cover no-repeat',
+    background: `url(${bgCampusBuilding}) center/cover no-repeat`,
     label: 'Campus Building'
   },
   {
     id: 2,
-    background:
-      'url(https://images.unsplash.com/photo-1524995997946-a1c2e315a42f?w=1920&q=80) center/cover no-repeat',
+    background: `url(${bgUniversityLibrary}) center/cover no-repeat`,
     label: 'University Library'
   },
   {
     id: 3,
-    background:
-      'url(https://images.unsplash.com/photo-1541339907198-e08756dedf3f?w=1920&q=80) center/cover no-repeat',
+    background: `url(${bgGraduationCeremony}) center/cover no-repeat`,
     label: 'Graduation Ceremony'
   },
   {
     id: 4,
-    background:
-      'url(https://images.unsplash.com/photo-1498243691581-b145c3f54a5a?w=1920&q=80) center/cover no-repeat',
+    background: `url(${bgHistoricHall}) center/cover no-repeat`,
     label: 'Historic Hall'
   },
   {
     id: 5,
-    background:
-      'url(https://images.unsplash.com/photo-1571260899304-425eee4c7efc?w=1920&q=80) center/cover no-repeat',
+    background: `url(${bgEveningCampus}) center/cover no-repeat`,
     label: 'Evening Campus'
   }
 ]
 
-// Preload background images and wait for completion
-const preloadImages = (): Promise<void[]> => {
-  const tasks = defaultBgImages.map(
-    img =>
-      new Promise<void>(resolve => {
-        const match = img.background.match(/url\((.*?)\)/)
-        if (!match) {
-          resolve()
-          return
-        }
-        const imgEl = new Image()
-        imgEl.onload = () => resolve()
-        imgEl.onerror = () => resolve()
-        imgEl.src = match[1]
-      })
-  )
-  return Promise.all(tasks)
-}
+// 背景图 URL 列表：从 background 的 url(...) 中提取，交给 preloadImages 统一预加载
+// （背景图已本地打包，慢网/低端设备加载大图仍可能滞后，超时兜底保证登录页核心流程不被阻塞）
+const bgImageUrls = defaultBgImages
+  .map(img => img.background.match(/url\((.*?)\)/)?.[1] ?? '')
+  .filter(url => url !== '')
 
 const startBgRotation = () => {
   bgInterval = setInterval(() => {
@@ -474,13 +540,35 @@ const loadLoginAnnouncements = async () => {
 // Lifecycle
 onMounted(async () => {
   bgImages.value = defaultBgImages
-  await preloadImages() // 等待所有图片加载完成后再启动轮播
+  await preloadImages(bgImageUrls) // 等待所有图片加载完成后再启动轮播（超时兜底，最多等 4s）
   await loadLoginAnnouncements()
   startBgRotation()
   updateTime()
   timeInterval = setInterval(updateTime, 1000)
-  // 钉钉扫码探活 + 授权回跳消费：不阻塞首屏（接口失败时登录页保持原样）
-  void bootDingTalkQrLogin()
+  // 登录回跳分流（D04）：先用纯函数判归属（不动 URL），再由归属方消费自己的参数。
+  // 旧实现 Casdoor 消费函数见 code 就清参数，钉钉的 code 回跳会被抢先清掉。
+  // 均不阻塞首屏（接口失败时登录页保持原样）。
+  void (async () => {
+    const owner = resolveLoginCallback(new URLSearchParams(window.location.search), key =>
+      sessionStorage.getItem(key)
+    )
+    if (owner === 'casdoor') {
+      // D05 失败恢复：校验/换码失败只保留提示，继续初始化其余入口（无需刷新即可重试）
+      const succeeded = await bootCasdoorLogin()
+      if (!succeeded) {
+        await initThirdPartyEntries()
+      }
+      return
+    }
+    if (owner === 'dingtalk') {
+      // 钉钉回跳消费；入口可见性在 boot 内用 probe 恢复（不 start 出新二维码，
+      // 避免冲掉跳转前保存的校验 state），Casdoor 入口照常探活
+      await bootDingTalkQrLogin()
+      await probeCasdoorEntry()
+      return
+    }
+    await initThirdPartyEntries()
+  })()
 })
 
 onUnmounted(() => {

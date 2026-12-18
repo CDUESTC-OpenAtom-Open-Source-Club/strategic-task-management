@@ -555,6 +555,39 @@ export const useAuthStore = defineStore('auth', () => {
   }
 
   /**
+   * 学校统一身份认证（Casdoor）登录：授权码换 SISM 登录态。
+   * 与钉钉扫码只差端点（POST /auth/casdoor/login）；成功路径完全复用
+   * applyLoginResponse，token / identities 全部落地。
+   */
+  const casdoorLogin = async (code: string): Promise<{ success: boolean; error?: string }> => {
+    loading.value = true
+    logger.debug('🔐 [Auth] 统一身份认证登录开始')
+
+    try {
+      const response = await api.post('/auth/casdoor/login', { code })
+      const result = await applyLoginResponse(response as Record<string, unknown>)
+      if (result.success) {
+        // 2026-12-17（主代理拍板，同密码登录 2026-11-29 口径）：统一身份认证登录
+        // 同样证明不了钉钉身份——响应不带 identities 时不得沿用浏览器残留的钉钉
+        // 身份上下文（含切换器），成功落地后必须清空。回归用例见
+        // store.casdoor.unit.test.ts「钉钉身份残留后改用统一身份认证登录」。
+        clearIdentityContext()
+      }
+      return result
+    } catch (error: unknown) {
+      logger.warn('[Auth] 统一身份认证登录失败:', error)
+      markErrorHandled(error)
+      const message =
+        (error as { response?: { data?: { message?: string } } }).response?.data?.message ||
+        (error as { message?: string }).message ||
+        '统一身份认证登录失败，请重试'
+      return { success: false, error: message }
+    } finally {
+      loading.value = false
+    }
+  }
+
+  /**
    * 切换身份：换到同一钉钉账号绑定的另一个部门席位。
    *
    * 等价于「退出旧账号 + 登录新账号」，但不调用 logout()、不跳 /login、不重新免登——
@@ -982,6 +1015,7 @@ export const useAuthStore = defineStore('auth', () => {
     login,
     loginWithDingTalk,
     dingTalkQrLogin,
+    casdoorLogin,
     switchIdentity,
     logout,
     fetchUser,
