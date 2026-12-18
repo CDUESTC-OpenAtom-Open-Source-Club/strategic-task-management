@@ -188,6 +188,11 @@ import { resolveLoginCallback } from '@/features/auth/lib/loginCallback'
 import { preloadImages } from '@/features/auth/lib/preloadImages'
 import { announcementApi } from '@/features/admin/api/announcementApi'
 import { APP_VERSION_LABEL } from '@/shared/config/app-version'
+import bgCampusBuilding from '@/features/auth/assets/login-bg/campus-building.jpg'
+import bgUniversityLibrary from '@/features/auth/assets/login-bg/university-library.jpg'
+import bgGraduationCeremony from '@/features/auth/assets/login-bg/graduation-ceremony.jpg'
+import bgHistoricHall from '@/features/auth/assets/login-bg/historic-hall.jpg'
+import bgEveningCampus from '@/features/auth/assets/login-bg/evening-campus.jpg'
 
 const router = useRouter()
 const authStore = useAuthStore()
@@ -343,38 +348,33 @@ const loginAnnouncements = ref<
 const defaultBgImages: BgImage[] = [
   {
     id: 1,
-    background:
-      'url(https://images.unsplash.com/photo-1562774053-701939374585?w=1920&q=80) center/cover no-repeat',
+    background: `url(${bgCampusBuilding}) center/cover no-repeat`,
     label: 'Campus Building'
   },
   {
     id: 2,
-    background:
-      'url(https://images.unsplash.com/photo-1524995997946-a1c2e315a42f?w=1920&q=80) center/cover no-repeat',
+    background: `url(${bgUniversityLibrary}) center/cover no-repeat`,
     label: 'University Library'
   },
   {
     id: 3,
-    background:
-      'url(https://images.unsplash.com/photo-1541339907198-e08756dedf3f?w=1920&q=80) center/cover no-repeat',
+    background: `url(${bgGraduationCeremony}) center/cover no-repeat`,
     label: 'Graduation Ceremony'
   },
   {
     id: 4,
-    background:
-      'url(https://images.unsplash.com/photo-1498243691581-b145c3f54a5a?w=1920&q=80) center/cover no-repeat',
+    background: `url(${bgHistoricHall}) center/cover no-repeat`,
     label: 'Historic Hall'
   },
   {
     id: 5,
-    background:
-      'url(https://images.unsplash.com/photo-1571260899304-425eee4c7efc?w=1920&q=80) center/cover no-repeat',
+    background: `url(${bgEveningCampus}) center/cover no-repeat`,
     label: 'Evening Campus'
   }
 ]
 
 // 背景图 URL 列表：从 background 的 url(...) 中提取，交给 preloadImages 统一预加载
-// （外网图片在慢网/内网环境可能永远不回调，超时兜底保证登录页核心流程不被阻塞）
+// （背景图已本地打包，慢网/低端设备加载大图仍可能滞后，超时兜底保证登录页核心流程不被阻塞）
 const bgImageUrls = defaultBgImages
   .map(img => img.background.match(/url\((.*?)\)/)?.[1] ?? '')
   .filter(url => url !== '')
